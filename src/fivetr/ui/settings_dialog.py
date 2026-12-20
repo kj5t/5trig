@@ -45,6 +45,7 @@ class SettingsDialog(QDialog):
         tabs.addTab(self._build_logging_tab(), "Logging")
         tabs.addTab(self._build_cluster_tab(), "DX Cluster")
         tabs.addTab(self._build_pota_tab(), "POTA")
+        tabs.addTab(self._build_rbn_tab(), "RBN")
         tabs.addTab(self._build_keyer_tab(), "CW Keyer")
         tabs.addTab(self._build_macros_tab(), "CW Macros")
         tabs.addTab(self._build_remote_tab(), "Remote")
@@ -435,6 +436,31 @@ class SettingsDialog(QDialog):
         ))
         return w
 
+    def _build_rbn_tab(self) -> QWidget:
+        w = QWidget()
+        form = QFormLayout(w)
+        cfg = self._config.rbn
+
+        self._rbn_enabled = QCheckBox("Enable Reverse Beacon Network spot feed")
+        self._rbn_enabled.setChecked(cfg.enabled)
+        self._rbn_host = QLineEdit(cfg.host)
+        self._rbn_port = QSpinBox()
+        self._rbn_port.setRange(1, 65535)
+        self._rbn_port.setValue(cfg.port)
+        self._rbn_call = QLineEdit(cfg.callsign)
+        self._rbn_call.setPlaceholderText("empty = station callsign")
+
+        form.addRow(self._rbn_enabled)
+        form.addRow("RBN Host:", self._rbn_host)
+        form.addRow("Port:", self._rbn_port)
+        form.addRow("Login Callsign:", self._rbn_call)
+        form.addRow(QLabel(
+            "Port 7000 carries CW/RTTY spots; 7001 carries FT8/FT4 (about 8x busier).\n"
+            "Spotter state is known for US skimmers only.\n"
+            "Double-click a spot in the RBN Spots panel to tune to it."
+        ))
+        return w
+
     # ------------------------------------------------------------------
     # Accept
     # ------------------------------------------------------------------
@@ -475,6 +501,11 @@ class SettingsDialog(QDialog):
 
         cfg.pota.enabled = self._pota_enabled.isChecked()
         cfg.pota.poll_interval = float(self._pota_poll_interval.value())
+
+        cfg.rbn.enabled = self._rbn_enabled.isChecked()
+        cfg.rbn.host = self._rbn_host.text().strip()
+        cfg.rbn.port = self._rbn_port.value()
+        cfg.rbn.callsign = self._rbn_call.text().strip()
 
         cfg.remote.client_enabled = self._remote_client_enabled.isChecked()
         cfg.remote.server_host = self._remote_server_host.text().strip()
