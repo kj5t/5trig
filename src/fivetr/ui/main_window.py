@@ -901,6 +901,15 @@ class MainWindow(QMainWindow):
         await self._pota.start()
         self._status_pota.setText("POTA: on")
 
+    def _pota_settings(self) -> tuple:
+        p = self._config.pota
+        return (p.enabled, p.poll_interval)
+
+    async def _restart_pota(self) -> None:
+        await self._stop_pota()
+        if self._config.pota.enabled:
+            await self._start_pota()
+
     async def _stop_pota(self) -> None:
         if self._pota:
             await self._pota.stop()
@@ -1216,13 +1225,16 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _on_settings(self) -> None:
-        # The dialog edits the config in place, so snapshot what RBN depends on first.
+        # The dialog edits the config in place, so snapshot what the feeds depend on first.
         old_rbn = self._rbn_settings()
+        old_pota = self._pota_settings()
         dlg = SettingsDialog(self._config, self)
         if dlg.exec():
             self._config = dlg.updated_config()
             if self._rbn_settings() != old_rbn:
                 asyncio.ensure_future(self._restart_rbn())
+            if self._pota_settings() != old_pota:
+                asyncio.ensure_future(self._restart_pota())
             save_config(self._config)
             self._status_call.setText(
                 f"📻 {self._config.callsign or '(no callsign)'}"
