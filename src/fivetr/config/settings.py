@@ -101,6 +101,15 @@ class PotaConfig:
 
 
 @dataclass
+class RbnConfig:
+    """Reverse Beacon Network spot feed (telnet)."""
+    enabled: bool = False
+    host: str = "telnet.reversebeacon.net"
+    port: int = 7000               # 7000 = CW/RTTY/PSK, 7001 = FT8/FT4 (much busier)
+    callsign: str = ""             # login call; empty = use the station callsign
+
+
+@dataclass
 class CWMacro:
     """A single CW memory macro slot."""
     label: str = ""   # short button label (≤8 chars)
@@ -185,6 +194,7 @@ class AppConfig:
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     cluster: ClusterConfig = field(default_factory=ClusterConfig)
     pota: PotaConfig = field(default_factory=PotaConfig)
+    rbn: RbnConfig = field(default_factory=RbnConfig)
     remote: RemoteConfig = field(default_factory=RemoteConfig)
     keyer: KeyerConfig = field(default_factory=KeyerConfig)
     cw_macros: list = field(default_factory=_default_macros)
@@ -262,6 +272,15 @@ def _dict_to_config(d: dict) -> AppConfig:
         cfg.pota = PotaConfig(
             enabled=p.get("enabled", cfg.pota.enabled),
             poll_interval=p.get("poll_interval", cfg.pota.poll_interval),
+        )
+
+    if "rbn" in d:
+        r = d["rbn"]
+        cfg.rbn = RbnConfig(
+            enabled=r.get("enabled", cfg.rbn.enabled),
+            host=r.get("host", cfg.rbn.host),
+            port=r.get("port", cfg.rbn.port),
+            callsign=r.get("callsign", cfg.rbn.callsign),
         )
 
     if "keyer" in d:

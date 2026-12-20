@@ -39,6 +39,8 @@ from ..keyer.sidetone import SidetoneGenerator
 from ..keyer.winkeyer import WinKeyer
 from ..pota.client import PotaClient
 from ..pota.spot import PotaSpot
+from ..rbn.client import RbnClient
+from ..rbn.spot import RbnSpot
 from ..remote.audio import ROUTE_BOTH, ROUTE_SINK, ROUTE_SPEAKERS, AudioUDPClient
 from ..remote.client import RemoteRadio
 from ..remote.server import RemoteServer
@@ -56,6 +58,7 @@ from .log_panel import LogPanel
 from .meter_widget import MeterWidget
 from .mode_buttons import ModePanel
 from .pota_panel import PotaPanel
+from .rbn_panel import RbnPanel
 from .settings_dialog import SettingsDialog
 from .waterfall_widget import WaterfallWidget
 from ..cat.base import Meters, Mode, VFO
@@ -164,6 +167,7 @@ class MainWindow(QMainWindow):
     _state_changed = Signal(object)          # RadioState
     _spot_received = Signal(object)          # DXSpot
     _pota_spot_received = Signal(object)     # PotaSpot
+    _rbn_spot_received = Signal(object)      # RbnSpot
     _connection_changed = Signal(bool)       # connected?
     _scope_data = Signal(object)             # np.ndarray — crosses audio→main thread
     _key_state = Signal(bool)                # key down/up — crosses WinKeyer thread→main thread
@@ -185,6 +189,7 @@ class MainWindow(QMainWindow):
         self._sidetone: SidetoneGenerator | None = None
         self._cluster: ClusterClient | None = None
         self._pota: PotaClient | None = None
+        self._rbn: RbnClient | None = None
         self._adif_log: ADIFLog | None = None
         self._udp_logger = UDPLogger()
         self._macro_task: asyncio.Task | None = None
@@ -210,6 +215,8 @@ class MainWindow(QMainWindow):
         # asyncio event loop is running (not yet the case here in __init__).
         if self._config.pota.enabled:
             QTimer.singleShot(0, lambda: asyncio.ensure_future(self._start_pota()))
+        if self._config.rbn.enabled:
+            QTimer.singleShot(0, lambda: asyncio.ensure_future(self._start_rbn()))
 
     # ------------------------------------------------------------------
     # UI construction
@@ -389,6 +396,15 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, pota_dock)
         self.tabifyDockWidget(cluster_dock, pota_dock)
 
+        # RBN Spots dock — tabbed alongside the other spot feeds
+        rbn_dock = QDockWidget("RBN Spots", self)
+        rbn_dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea)
+        self._rbn_panel = RbnPanel()
+        self._rbn_panel.tune_to.connect(self._tune_to)
+        rbn_dock.setWidget(self._rbn_panel)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, rbn_dock)
+        self.tabifyDockWidget(pota_dock, rbn_dock)
+
     def _build_status_bar(self) -> None:
         sb: QStatusBar = self.statusBar()
         self._status_radio = QLabel("⚫ Disconnected")
@@ -396,12 +412,14 @@ class MainWindow(QMainWindow):
         self._status_remote = QLabel("")       # shows share/client status
         self._status_cluster = QLabel("Cluster: off")
         self._status_pota = QLabel("POTA: off")
+        self._status_rbn = QLabel("RBN: off")
         self._status_call = QLabel(f"📻 {self._config.callsign or '(no callsign)'}")
         sb.addWidget(self._status_radio)
         sb.addPermanentWidget(self._status_remote)
         sb.addPermanentWidget(self._status_vcat)
         sb.addPermanentWidget(self._status_cluster)
         sb.addPermanentWidget(self._status_pota)
+        sb.addPermanentWidget(self._status_rbn)
         sb.addPermanentWidget(self._status_call)
 
     def _build_menu(self) -> None:
@@ -459,6 +477,7 @@ class MainWindow(QMainWindow):
         self._state_changed.connect(self._on_state_changed)
         self._spot_received.connect(self._cluster_panel.add_spot)
         self._pota_spot_received.connect(self._pota_panel.add_spot)
+        self._rbn_spot_received.connect(self._rbn_panel.add_spot)
         self._connection_changed.connect(self._on_connection_changed)
         # Audio thread → main thread: QueuedConnection happens automatically
         # because _waterfall lives on the main thread.
@@ -889,6 +908,36 @@ class MainWindow(QMainWindow):
             self._status_pota.setText("POTA: off")
 
     # ------------------------------------------------------------------
+    # RBN
+    # ------------------------------------------------------------------
+
+    async def _start_rbn(self) -> None:
+        cfg = self._config.rbn
+        call = cfg.callsign or self._config.callsign
+        if not call:
+            self._status_rbn.setText("RBN: no callsign")
+            return
+        self._rbn = RbnClient(cfg.host, cfg.port, call)
+        self._rbn.add_spot_callback(lambda spot: self._rbn_spot_received.emit(spot))
+        await self._rbn.start()
+        self._status_rbn.setText("RBN: on")
+
+    def _rbn_settings(self) -> tuple:
+        r = self._config.rbn
+        return (r.enabled, r.host, r.port, r.callsign or self._config.callsign)
+
+    async def _restart_rbn(self) -> None:
+        await self._stop_rbn()
+        if self._config.rbn.enabled:
+            await self._start_rbn()
+
+    async def _stop_rbn(self) -> None:
+        if self._rbn:
+            await self._rbn.stop()
+            self._rbn = None
+        self._status_rbn.setText("RBN: off")
+
+    # ------------------------------------------------------------------
     # Radio event listener (asyncio coroutine)
     # ------------------------------------------------------------------
 
@@ -1167,9 +1216,13 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _on_settings(self) -> None:
+        # The dialog edits the config in place, so snapshot what RBN depends on first.
+        old_rbn = self._rbn_settings()
         dlg = SettingsDialog(self._config, self)
         if dlg.exec():
             self._config = dlg.updated_config()
+            if self._rbn_settings() != old_rbn:
+                asyncio.ensure_future(self._restart_rbn())
             save_config(self._config)
             self._status_call.setText(
                 f"📻 {self._config.callsign or '(no callsign)'}"
@@ -1220,6 +1273,7 @@ class MainWindow(QMainWindow):
             self._audio_scope = None
         asyncio.ensure_future(self._do_disconnect())
         asyncio.ensure_future(self._stop_pota())
+        asyncio.ensure_future(self._stop_rbn())
         save_config(self._config)
         self._udp_logger.close()
         event.accept()
