@@ -114,3 +114,5 @@ class TestMode:
     ])
     def test_from_code(self, code, expected):
         assert Mode.from_code(code) == expected
+
+

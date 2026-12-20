@@ -55,7 +55,6 @@ class VCATConfig:
 @dataclass
 class WaterfallConfig:
     """Waterfall display settings."""
-    source: str = "audio"          # audio | cat
     audio_device: str | None = None
     # When set, audio is captured via `pw-record --target=<pw_node>` instead of
     # sounddevice.  This avoids the exclusive ALSA lock that sounddevice takes
@@ -69,6 +68,10 @@ class WaterfallConfig:
     db_min: float = -120.0
     db_max: float = -60.0
     color_map: str = "plasma"      # plasma | inferno | turbo | grayscale
+    # audio source: width of the demodulated passband to display (Hz).
+    # A mono audio capture only ever contains a few kHz around the tuned
+    # signal, not a wide RF span — see spectrum/range.py.
+    audio_bandwidth_hz: float = 3000.0
 
 
 @dataclass
@@ -225,7 +228,6 @@ def _dict_to_config(d: dict) -> AppConfig:
     if "waterfall" in d:
         w = d["waterfall"]
         cfg.waterfall = WaterfallConfig(
-            source=w.get("source", cfg.waterfall.source),
             audio_device=w.get("audio_device", cfg.waterfall.audio_device),
             pw_node=w.get("pw_node", cfg.waterfall.pw_node),
             sample_rate=w.get("sample_rate", cfg.waterfall.sample_rate),
@@ -233,6 +235,7 @@ def _dict_to_config(d: dict) -> AppConfig:
             db_min=w.get("db_min", cfg.waterfall.db_min),
             db_max=w.get("db_max", cfg.waterfall.db_max),
             color_map=w.get("color_map", cfg.waterfall.color_map),
+            audio_bandwidth_hz=w.get("audio_bandwidth_hz", cfg.waterfall.audio_bandwidth_hz),
         )
 
     if "logging" in d:
