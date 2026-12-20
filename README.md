@@ -12,8 +12,15 @@ Primary target: Arch-based Linux (Manjaro, EndeavourOS, Arch). Also runs on macO
 | Radio | CAT Port | Scope Source |
 |---|---|---|
 | Yaesu FT-710 AESS | USB-B → `/dev/ttyUSB0` | Audio FFT (USB audio) |
-| Yaesu FTdx-10 | USB-B → `/dev/ttyUSB0` | CAT band scope + Audio FFT |
-| Yaesu FTdx-101D / MP | USB-B → `/dev/ttyUSB0` | CAT band scope + Audio FFT |
+| Yaesu FTdx-10 | USB-B → `/dev/ttyUSB0` | Audio FFT (USB audio) |
+| Yaesu FTdx-101D / MP | USB-B → `/dev/ttyUSB0` | Audio FFT (USB audio) |
+
+Note: none of these radios expose real-time spectrum/band-scope sweep data
+over the serial CAT port — Yaesu's CAT command set only lets you *configure*
+the on-radio scope display, not read its samples. Real spectrum streaming
+requires the separate SCU-LAN network interface, which 5trig does not
+currently support. The waterfall is always driven from an audio FFT of the
+receive passband.
 
 ---
 
@@ -23,7 +30,7 @@ Primary target: Arch-based Linux (Manjaro, EndeavourOS, Arch). Also runs on macO
 - **Mode control** — LSB/USB/CW/CW-R/AM/FM/RTTY/DATA/C4FM buttons
 - **Receive filter** — IF width (per-mode table), NAR and IF shift, local or over the remote link (FTdx-10; the row is hidden for radios that don't report it)
 - **RX audio routing** — on a remote client, the toolbar switches the shack's audio between the WSJT-X sink, the speakers (CW) and both, without restarting
-- **Waterfall** — Real-time spectrum via CAT band scope (FTdx-10/101) or audio FFT (FT-710 / fallback)
+- **Waterfall** — Real-time spectrum via audio FFT of the receive passband
 - **Virtual CAT server** — one TCP port (default `127.0.0.1:4535`) that speaks both the Hamlib **rigctld** protocol ("Hamlib NET rigctl" in WSJT-X, JS8Call, fldigi) and Kenwood TS-2000 → works with WSJT-X, JS8Call, fldigi, Log4OM
 - **Remote operation** — run WSJT-X on a laptop while the radio sits on another computer: CAT, receive audio and transmit audio travel through 5trig, no remote desktop needed (see [Remote operation](#remote-operation-wsjt-x-on-a-laptop-radio-in-the-shack))
 - **QSO log** — Quick-entry form, ADIF r/w, UDP broadcast to N1MM+/WSJT-X/Log4OM

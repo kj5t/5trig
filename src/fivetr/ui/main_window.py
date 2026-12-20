@@ -33,6 +33,7 @@ from ..cat import FT710, FTdx10, FTdx101, CATRadio, RadioEvent, RadioState
 from ..cluster.client import ClusterClient
 from ..cluster.spot import DXSpot
 from ..config.settings import AppConfig, load_config, save_config
+from ..control import ControlServer
 from ..logging.adif import ADIFLog
 from ..logging.udp_log import UDPDestination, UDPLogger
 from ..keyer.sidetone import SidetoneGenerator
@@ -45,6 +46,7 @@ from ..remote.audio import ROUTE_BOTH, ROUTE_SINK, ROUTE_SPEAKERS, AudioUDPClien
 from ..remote.client import RemoteRadio
 from ..remote.server import RemoteServer
 from ..remote.txaudio import TxAudioSender, TxGate
+from ..spectrum.range import audio_display_range
 from ..spectrum.scope_audio import AudioScopeSource
 from ..vcat.server import VCATServer
 
@@ -56,6 +58,7 @@ from .keyer_widget import KeyerWidget
 from .macro_widget import MacroWidget
 from .log_panel import LogPanel
 from .meter_widget import MeterWidget
+from .tx_meter_panel import TxMeterPanel
 from .mode_buttons import ModePanel
 from .pota_panel import PotaPanel
 from .rbn_panel import RbnPanel
@@ -218,6 +221,28 @@ class MainWindow(QMainWindow):
         if self._config.rbn.enabled:
             QTimer.singleShot(0, lambda: asyncio.ensure_future(self._start_rbn()))
 
+        # Local command-line control (5trig-ctl) — same reason: needs the running loop.
+        self._control: ControlServer | None = None
+        QTimer.singleShot(0, lambda: asyncio.ensure_future(self._start_control()))
+
+    def _show_error(self, title: str, text: str) -> None:
+        """Non-blocking error dialog.
+
+        A modal exec() inside a coroutine starts a nested Qt loop, which qasync cannot
+        re-enter — it wedges the asyncio loop (and with it 5trig-ctl and all network I/O).
+        """
+        box = QMessageBox(QMessageBox.Icon.Critical, title, text, QMessageBox.StandardButton.Ok, self)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.open()
+
+    async def _start_control(self) -> None:
+        try:
+            self._control = ControlServer(self)
+            await self._control.start()
+        except OSError as e:
+            logger.error("Control socket failed to start: %s", e)
+            self._control = None
+
     # ------------------------------------------------------------------
     # UI construction
     # ------------------------------------------------------------------
@@ -346,6 +371,10 @@ class MainWindow(QMainWindow):
         # S-meter
         self._smeter = MeterWidget(Meters.SMETER)
         v_layout.addWidget(self._smeter)
+
+        # TX power / SWR / ALC (peak-held SWR with high-SWR banner)
+        self._tx_meters = TxMeterPanel()
+        v_layout.addWidget(self._tx_meters)
 
         # CW Keyer bar
         self._keyer_widget = KeyerWidget()
@@ -521,8 +550,8 @@ class MainWindow(QMainWindow):
             host = rm_cfg.server_host
             port = rm_cfg.server_port
             if not host:
-                QMessageBox.critical(
-                    self, "Remote Connection",
+                self._show_error(
+                    "Remote Connection",
                     "Remote mode is enabled but no server host is configured.\n"
                     "Go to Settings → Remote and enter the shack machine's IP address."
                 )
@@ -535,8 +564,9 @@ class MainWindow(QMainWindow):
                 await self._radio.connect()
             except Exception as e:
                 logger.error("Remote connect failed: %s", e)
-                QMessageBox.critical(
-                    self, "Remote Connection Error",
+                self._radio = None
+                self._show_error(
+                    "Remote Connection Error",
                     f"Could not connect to {host}:{port}:\n{e}\n\n"
                     "Check that 5trig is running on the shack machine with Share enabled."
                 )
@@ -588,8 +618,9 @@ class MainWindow(QMainWindow):
             await self._radio.connect(port)
         except Exception as e:
             logger.error("Failed to connect: %s", e)
-            QMessageBox.critical(
-                self, "Connection Error",
+            self._radio = None
+            self._show_error(
+                "Connection Error",
                 f"Could not open {port}:\n{e}\n\n"
                 "Check radio is on, USB cable connected, and port correct in Settings."
             )
@@ -599,9 +630,7 @@ class MainWindow(QMainWindow):
         # Start virtual CAT
         await self._start_vcat()
 
-        # Start audio scope if configured
-        if self._config.waterfall.source == "audio":
-            self._start_audio_scope()
+        self._start_audio_scope()
 
         # Auto-start remote sharing if configured
         if rm_cfg.share_enabled:
@@ -713,6 +742,8 @@ class MainWindow(QMainWindow):
             asyncio.ensure_future(self._stop_remote_server())
 
     async def _start_remote_server(self) -> None:
+        if self._remote_server is not None:
+            return      # already sharing (or starting): a second start would fail to bind
         rm_cfg = self._config.remote
         audio_port = rm_cfg.audio_udp_port if rm_cfg.audio_stream else None
         server = self._remote_server = RemoteServer(
@@ -756,7 +787,19 @@ class MainWindow(QMainWindow):
         except OSError as e:
             logger.error("Remote server failed to start: %s", e)
             self._status_remote.setText(f"📡 Share failed: port {rm_cfg.server_port} in use")
-            self._remote_server = None
+            # Undo only what this attempt did; never clear a different, live server.
+            if self._audio_scope:
+                try:
+                    self._audio_scope.remove_callback(server.on_scope_data)
+                except ValueError:
+                    pass
+                self._audio_scope.remove_pcm_callback(server.on_pcm)
+            try:
+                await server.stop()
+            except Exception:
+                logger.debug("cleanup of failed remote server start", exc_info=True)
+            if self._remote_server is server:
+                self._remote_server = None
             self._share_btn.setChecked(False)
 
     async def _stop_remote_server(self) -> None:
@@ -782,6 +825,7 @@ class MainWindow(QMainWindow):
             pw_node=wf_cfg.pw_node,
             sample_rate=wf_cfg.sample_rate,
             fft_size=wf_cfg.fft_size,
+            display_bandwidth_hz=wf_cfg.audio_bandwidth_hz,
         )
         self._audio_scope.add_callback(self._on_audio_fft)
         # Run in thread to avoid blocking Qt event loop
@@ -819,6 +863,7 @@ class MainWindow(QMainWindow):
         self._audio_scope = AudioScopeSource(
             sample_rate=wf_cfg.sample_rate,
             fft_size=wf_cfg.fft_size,
+            display_bandwidth_hz=wf_cfg.audio_bandwidth_hz,
         )
         self._audio_scope.add_callback(self._on_audio_fft)
         self._audio_udp_client.add_pcm_callback(self._audio_scope._process_samples)
@@ -957,8 +1002,14 @@ class MainWindow(QMainWindow):
             if self._remote_server:
                 await self._remote_server.on_state_changed(payload)
         elif event == RadioEvent.SCOPE_DATA:
-            # CAT-based scope (FTdx-10/101) — push to waterfall and remote clients
-            self._scope_data.emit(payload)
+            # Scope frames forwarded from a remote 5trig server over the
+            # control channel. Only feed the local waterfall from these when
+            # UDP audio streaming isn't set up — when it is, the waterfall is
+            # already fed locally from decoded PCM (see
+            # _start_remote_audio_scope) and using both would interleave two
+            # streams of frames in the same buffer.
+            if self._audio_udp_client is None:
+                self._scope_data.emit(payload)
             if self._remote_server:
                 self._remote_server.on_scope_data(payload)
         elif isinstance(self._radio, RemoteRadio):
@@ -982,9 +1033,14 @@ class MainWindow(QMainWindow):
         self._filter_panel.update_state(state)
         smeter = state.meter_values.get(Meters.SMETER, 0.0)
         self._smeter.set_value(smeter)
+        self._tx_meters.update_state(state)
         self._log_panel.update_radio_state(state)
-        # Waterfall centre freq
-        self._waterfall.set_centre(state.vfo_a_hz)
+
+        wf_cfg = self._config.waterfall
+        start_hz, end_hz = audio_display_range(
+            state.vfo_a_hz, state.mode, wf_cfg.audio_bandwidth_hz
+        )
+        self._waterfall.set_range(start_hz, end_hz)
 
     @Slot(bool)
     def _on_connection_changed(self, connected: bool) -> None:
@@ -1023,7 +1079,14 @@ class MainWindow(QMainWindow):
         text = text.replace("{CALL}", self._config.callsign or "")
 
         if isinstance(self._radio, RemoteRadio):
-            self._radio.cw_send_text(text)
+            if not self._radio.cw_send_text(text):
+                # Link is down or reconnecting: nothing went out.  Say so, and don't
+                # light the Stop button or play sidetone for a macro that never sent.
+                self.statusBar().showMessage(
+                    "⚠ MACRO NOT SENT - link to the shack is down. Resend once reconnected.",
+                    15000,
+                )
+                return
             self._macro_widget.set_active(True)
             # Simulate local dit/dah events for sidetone + LED
             # since the server's WinKeyer breakin bit doesn't fire
@@ -1064,7 +1127,11 @@ class MainWindow(QMainWindow):
     def _on_cw_char(self, ch: str) -> None:
         """Send a single character to the WinKeyer (local or remote)."""
         if isinstance(self._radio, RemoteRadio):
-            self._radio.cw_send_char(ch)
+            if not self._radio.cw_send_char(ch):
+                self.statusBar().showMessage(
+                    "⚠ CW character NOT sent - link to the shack is down.", 15000
+                )
+                return
         elif self._winkeyer and self._winkeyer.is_open:
             self._winkeyer.send_text(ch)
 
@@ -1286,6 +1353,8 @@ class MainWindow(QMainWindow):
         asyncio.ensure_future(self._do_disconnect())
         asyncio.ensure_future(self._stop_pota())
         asyncio.ensure_future(self._stop_rbn())
+        if self._control:
+            asyncio.ensure_future(self._control.stop())
         save_config(self._config)
         self._udp_logger.close()
         event.accept()

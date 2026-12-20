@@ -312,13 +312,17 @@ class RemoteRadio:
             return
         self._send_nowait({"t": "paddle", "dit": dit, "dah": dah})
 
-    def cw_send_text(self, text: str) -> None:
-        """Send CW message text to the server's WinKeyer."""
-        self._send_nowait({"t": "cw_text", "text": text})
+    def cw_send_text(self, text: str) -> bool:
+        """Send CW message text to the server's WinKeyer.
 
-    def cw_send_char(self, ch: str) -> None:
+        Returns False if the frame was dropped because the link is down, so the UI
+        can say so instead of pretending the macro went out.
+        """
+        return self._send_nowait({"t": "cw_text", "text": text})
+
+    def cw_send_char(self, ch: str) -> bool:
         """Send a single CW character without clearing the WinKeyer buffer."""
-        self._send_nowait({"t": "cw_char", "text": ch})
+        return self._send_nowait({"t": "cw_char", "text": ch})
 
     def cw_stop(self) -> None:
         """Abort the current CW transmission on the server."""
@@ -408,23 +412,27 @@ class RemoteRadio:
     # Helpers
     # ------------------------------------------------------------------
 
-    def _send_nowait(self, msg: dict) -> None:
-        """Fire-and-forget: schedule a send without awaiting."""
+    def _send_nowait(self, msg: dict) -> bool:
+        """Fire-and-forget: schedule a send without awaiting.
+
+        Returns True if the frame was handed to the connection, False if it was dropped.
+        """
         if not self._running:
-            return
+            return False
         if self._writer is None or self.reconnecting:
             # Not queued: replaying a stale frequency or PTT request later would be worse.
             now = time.monotonic()
             if now - self._last_drop_warning > 5.0:
                 self._last_drop_warning = now
                 logger.warning("Link to the shack is down; dropped command %r", msg.get("t"))
-            return
+            return False
         gen = self._gen
         try:
             task = asyncio.ensure_future(send_msg(self._writer, msg))
         except RuntimeError:
-            return
+            return False
         task.add_done_callback(lambda t: self._send_done(t, gen))
+        return True
 
     def _send_done(self, task: asyncio.Future, gen: int) -> None:
         if task.cancelled():

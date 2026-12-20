@@ -158,7 +158,7 @@ class RadioEvent(Enum):
     DISCONNECTED = auto()
     STATE_CHANGED = auto()
     COMMAND_ERROR = auto()
-    SCOPE_DATA = auto()          # payload: list[int] (level values)
+    SCOPE_DATA = auto()          # payload: list[float] (dB) — audio FFT frames
 
 
 # ---------------------------------------------------------------------------

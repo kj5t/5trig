@@ -2,9 +2,15 @@
 Yaesu FTdx-10 CAT implementation.
 
 The FTdx-10 shares most commands with the FT-710 but adds:
-  - Band-scope data (BSM/BS command family)
   - Sub-receiver control
   - Additional memory/menu commands
+
+Note: the FTdx-10's serial CAT protocol has no command that streams live
+band-scope/spectrum sweep data — the "SS" command only configures the
+radio's on-screen scope settings (span, mode, speed, etc.), it does not
+return sample data. Real-time spectrum data requires the separate SCU-LAN
+network interface. The waterfall for this radio is therefore driven from
+audio FFT (see spectrum/scope_audio.py), not CAT.
 
 CAT port: USB-B → /dev/ttyUSB0 or /dev/ttyACM0.
 Default baud: 38400, 8N2.
@@ -16,6 +22,7 @@ import asyncio
 import contextlib
 import logging
 
+from .txmeters import TxMeterMixin
 from .base import (
     VFO,
     CATCommand,
@@ -28,11 +35,8 @@ from .filters import IF_SHIFT_MAX, IF_SHIFT_STEP
 
 logger = logging.getLogger(__name__)
 
-# Number of points the FTdx-10 band scope returns per sweep
-SCOPE_POINTS = 475
 
-
-class FTdx10(CATRadio):
+class FTdx10(TxMeterMixin, CATRadio):
     """Yaesu FTdx-10."""
 
     MODEL_NAME = "FTdx-10"
@@ -40,10 +44,6 @@ class FTdx10(CATRadio):
     BYTESIZE = 8
     PARITY = "N"
     STOPBITS = 2
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._scope_buf: bytearray = bytearray()
 
     # -----------------------------------------------------------------------
     # Command builders (identical to FT-710 for core commands)
@@ -77,15 +77,13 @@ class FTdx10(CATRadio):
         return b"TX1;" if tx else b"TX0;"
 
     def build_poll_commands(self) -> list[CATCommand]:
-        cmds = [
+        return [
             self.build_get_freq(VFO.A),
             self.build_get_freq(VFO.B),
             self.build_get_mode(),
             self._build_get_smeter(),
+            *self.tx_meter_poll_commands(),
         ]
-        # Request one scope sweep per poll if waterfall is active
-        cmds.append(self._build_request_scope())
-        return cmds
 
     def build_slow_poll_commands(self) -> list[CATCommand]:
         # SH0 = width index, IS0 = IF shift, NA0 = narrow on/off (all MAIN receiver)
@@ -131,18 +129,6 @@ class FTdx10(CATRadio):
             asyncio.get_running_loop().create_task(
                 self._emit(RadioEvent.STATE_CHANGED, self.state.clone())
             )
-
-    # -----------------------------------------------------------------------
-    # Band scope (FTdx-10 specific)
-    # -----------------------------------------------------------------------
-
-    def _build_request_scope(self) -> CATCommand:
-        """BS3; — request one scope sweep, radio replies with BSM data."""
-        return CATCommand(
-            raw=b"BS3;",
-            reply_len=0,   # reply comes asynchronously via data_received
-            priority=9,
-        )
 
     def _build_get_smeter(self) -> CATCommand:
         return CATCommand(
@@ -211,22 +197,6 @@ class FTdx10(CATRadio):
         except (ValueError, IndexError):
             logger.warning("Bad filter reply: %r", token)
 
-    def _on_scope_data(self, raw: bytes) -> None:
-        """Parse BSM scope reply.
-
-        Format (approximate): BSM0ddd...ddd;
-        where each 'ddd' is a 3-digit decimal level 0-255.
-        The FTdx-10 returns SCOPE_POINTS triplets.
-        """
-        try:
-            text = raw.decode(errors="ignore").strip().rstrip(";")
-            # BSM0<n><data> — skip "BSM0" prefix and the sweep number byte
-            payload = text[5:]
-            levels = [int(payload[i:i+3]) for i in range(0, len(payload), 3)]
-            asyncio.create_task(self._emit(RadioEvent.SCOPE_DATA, levels))
-        except (ValueError, IndexError):
-            logger.debug("Partial or bad scope data: %d bytes", len(raw))
-
     # -----------------------------------------------------------------------
     # Response dispatch
     # -----------------------------------------------------------------------
@@ -248,7 +218,7 @@ class FTdx10(CATRadio):
                 self._on_smeter_reply(raw)
             elif token.startswith(("SH", "IS", "NA")):
                 self._on_filter_reply(token)
-            elif token.startswith("BSM"):
-                self._on_scope_data(raw)
+            elif token.startswith("RM"):
+                self._on_rm_reply(raw)
             else:
                 logger.debug("Unhandled reply: %r", token)
