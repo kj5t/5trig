@@ -1,12 +1,16 @@
 """
 Yaesu FTdx-101D / FTdx-101MP CAT implementation.
 
-The FTdx-101 has a dual-receiver architecture (Main / Sub) and exposes
-richer scope data.  Key differences from FTdx-10:
+The FTdx-101 has a dual-receiver architecture (Main / Sub).  Key differences
+from FTdx-10:
   - Main/Sub VFOs instead of A/B in some contexts
-  - Extended scope command set
   - Additional AGC, preamp, and attenuator controls
   - Power levels up to 200W (MP) vs 100W (D)
+
+Note: like the FTdx-10, the serial CAT protocol has no command that streams
+live band-scope/spectrum sweep data — real-time spectrum data requires the
+separate SCU-LAN network interface, not the CAT port. The waterfall for this
+radio is therefore driven from audio FFT (see spectrum/scope_audio.py).
 
 CAT port: USB-B → /dev/ttyUSB0 or /dev/ttyACM0.
 Default baud: 38400, 8N2.
@@ -27,8 +31,6 @@ from .base import (
 )
 
 logger = logging.getLogger(__name__)
-
-SCOPE_POINTS = 640  # FTdx-101 returns more points
 
 
 class FTdx101(CATRadio):
@@ -88,7 +90,6 @@ class FTdx101(CATRadio):
             self.build_get_freq(VFO.B),
             self.build_get_mode(),
             self._build_get_smeter(),
-            self._build_request_scope(),
         ]
 
     # -----------------------------------------------------------------------
@@ -116,10 +117,6 @@ class FTdx101(CATRadio):
             callback=self._on_smeter_reply,
             priority=8,
         )
-
-    def _build_request_scope(self) -> CATCommand:
-        """BS3; — request scope sweep (identical command, richer data)."""
-        return CATCommand(raw=b"BS3;", reply_len=0, priority=9)
 
     # -----------------------------------------------------------------------
     # Reply parsers
@@ -168,15 +165,6 @@ class FTdx101(CATRadio):
         except (ValueError, IndexError):
             logger.warning("Bad S-meter reply: %r", raw)
 
-    def _on_scope_data(self, raw: bytes) -> None:
-        try:
-            text = raw.decode(errors="ignore").strip().rstrip(";")
-            payload = text[5:]
-            levels = [int(payload[i:i+3]) for i in range(0, len(payload), 3)]
-            asyncio.create_task(self._emit(RadioEvent.SCOPE_DATA, levels))
-        except (ValueError, IndexError):
-            logger.debug("Partial scope data: %d bytes", len(raw))
-
     # -----------------------------------------------------------------------
     # Response dispatch
     # -----------------------------------------------------------------------
@@ -196,7 +184,5 @@ class FTdx101(CATRadio):
                 self._on_mode_reply(raw)
             elif token.startswith("SM"):
                 self._on_smeter_reply(raw)
-            elif token.startswith("BSM"):
-                self._on_scope_data(raw)
             else:
                 logger.debug("Unhandled reply: %r", token)

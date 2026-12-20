@@ -94,8 +94,10 @@ class WaterfallWidget(QWidget):
         self._rows = rows
         self._cols = cols
         self._buffer = WaterfallBuffer(rows=rows, cols=cols)
-        self._centre_hz: float = 14_074_000.0
-        self._span_hz: float = 192_000.0    # typical 48 kHz audio → ±96 kHz
+        self._start_hz: float = 14_074_000.0
+        self._end_hz: float = 14_077_000.0
+        self._applied_start_hz: float | None = None
+        self._applied_end_hz: float | None = None
         self._dirty = False                  # true when buffer has new data
         self._range_set = False             # have we locked the view range yet?
 
@@ -129,9 +131,10 @@ class WaterfallWidget(QWidget):
         self._plot = pg.PlotWidget(background="#0D1117")
         pi = self._plot.getPlotItem()
 
-        # Remove all axes / padding so the image fills the widget edge-to-edge
+        # Time axis isn't meaningful in Hz-space; frequency axis is the point.
         pi.hideAxis("left")
-        pi.hideAxis("bottom")
+        pi.showAxis("bottom")
+        pi.getAxis("bottom").setLabel("Frequency", units="Hz")
         pi.setContentsMargins(0, 0, 0, 0)
         pi.layout.setContentsMargins(0, 0, 0, 0)
 
@@ -168,11 +171,10 @@ class WaterfallWidget(QWidget):
         self._buffer.push_line(data)
         self._dirty = True
 
-    def set_centre(self, hz: float) -> None:
-        self._centre_hz = hz
-
-    def set_span(self, hz: float) -> None:
-        self._span_hz = hz
+    def set_range(self, start_hz: float, end_hz: float) -> None:
+        """Set the real frequency range (Hz) the buffer's columns represent."""
+        self._start_hz = start_hz
+        self._end_hz = end_hz
 
     def set_db_range(self, db_min: float, db_max: float) -> None:
         self._buffer.set_range(db_min, db_max)
@@ -188,34 +190,46 @@ class WaterfallWidget(QWidget):
     # ------------------------------------------------------------------
 
     def _refresh(self) -> None:
-        if self._image_item is None or not self._dirty:
+        if self._image_item is None:
             return
 
-        # image() returns (rows, cols) float32, newest row last (bottom)
-        img = self._buffer.image()
+        range_changed = (
+            self._start_hz != self._applied_start_hz
+            or self._end_hz != self._applied_end_hz
+        )
 
-        # pyqtgraph ImageItem treats the first axis as x (horizontal) and
-        # the second as y (vertical).  Transpose so cols → x, rows → y.
-        self._image_item.setImage(img.T, autoLevels=False)
+        if self._dirty:
+            # image() returns (rows, cols) float32, newest row last (bottom)
+            img = self._buffer.image()
+            # pyqtgraph ImageItem treats the first axis as x (horizontal) and
+            # the second as y (vertical).  Transpose so cols → x, rows → y.
+            self._image_item.setImage(img.T, autoLevels=False)
+            self._dirty = False
 
-        # On first data, lock the view range to exactly cover the image.
-        # Without this the ImageItem is rendered at pixel-space coordinates
-        # that the ViewBox may not be showing.
-        if not self._range_set:
+        if range_changed or not self._range_set:
+            width = max(1.0, self._end_hz - self._start_hz)
+            # Place the image directly in Hz-space so the axis reads real
+            # frequencies instead of raw pixel/column indices.
+            self._image_item.setRect(self._start_hz, 0, width, self._rows)
+
             vb = self._plot.getPlotItem().getViewBox()
+            # Widen/move the limits *before* requesting the range — otherwise
+            # a still-narrower previous limit clamps this setRange() call,
+            # and widening the limits afterwards doesn't retroactively expand
+            # the already-clamped view.
+            vb.setLimits(
+                xMin=self._start_hz, xMax=self._end_hz,
+                yMin=0, yMax=self._rows,
+            )
             vb.setRange(
-                xRange=(0, self._cols),
+                xRange=(self._start_hz, self._end_hz),
                 yRange=(0, self._rows),
                 padding=0,
                 update=True,
             )
-            vb.setLimits(
-                xMin=0, xMax=self._cols,
-                yMin=0, yMax=self._rows,
-            )
+            self._applied_start_hz = self._start_hz
+            self._applied_end_hz = self._end_hz
             self._range_set = True
-
-        self._dirty = False
 
     # ------------------------------------------------------------------
     # Mouse click → freq_clicked signal
@@ -227,7 +241,6 @@ class WaterfallWidget(QWidget):
         pos = event.scenePos()
         vb = self._plot.getPlotItem().getViewBox()
         view_pos = vb.mapSceneToView(pos)
-        # Map x pixel (0…cols) → Hz
-        frac = view_pos.x() / self._cols
-        hz = self._centre_hz + (frac - 0.5) * self._span_hz
-        self.freq_clicked.emit(hz)
+        # The view is already in Hz-space (see _refresh), so the x coordinate
+        # of the click is the frequency directly.
+        self.freq_clicked.emit(view_pos.x())

@@ -127,10 +127,6 @@ class SettingsDialog(QDialog):
         form = QFormLayout(w)
         cfg = self._config.waterfall
 
-        self._wf_source = QComboBox()
-        self._wf_source.addItems(["audio", "cat"])
-        self._wf_source.setCurrentText(cfg.source)
-
         self._audio_dev = QComboBox()
         devices = AudioScopeSource.list_devices()
         self._audio_dev.addItem("(system default)", None)
@@ -153,11 +149,22 @@ class SettingsDialog(QDialog):
         self._colormap.addItems(["plasma", "inferno", "turbo", "grayscale"])
         self._colormap.setCurrentText(cfg.color_map)
 
-        form.addRow("Data Source:", self._wf_source)
+        self._wf_audio_bw = QSpinBox()
+        self._wf_audio_bw.setRange(500, 12000)
+        self._wf_audio_bw.setSingleStep(100)
+        self._wf_audio_bw.setSuffix(" Hz")
+        self._wf_audio_bw.setValue(int(cfg.audio_bandwidth_hz))
+
         form.addRow("Audio Device:", self._audio_dev)
         form.addRow("Min dB:", self._db_min)
         form.addRow("Max dB:", self._db_max)
         form.addRow("Colour Map:", self._colormap)
+        form.addRow("Audio Passband Width:", self._wf_audio_bw)
+        form.addRow(QLabel(
+            "The waterfall shows only the demodulated receive passband\n"
+            "(a few kHz around the signal), not a wide RF span — no\n"
+            "supported radio exposes real spectrum data over CAT."
+        ))
         return w
 
     def _build_logging_tab(self) -> QWidget:
@@ -447,11 +454,11 @@ class SettingsDialog(QDialog):
         cfg.vcat.host = self._vcat_host.text().strip()
         cfg.vcat.port = self._vcat_port.value()
 
-        cfg.waterfall.source = self._wf_source.currentText()
         cfg.waterfall.audio_device = self._audio_dev.currentData()
         cfg.waterfall.db_min = float(self._db_min.value())
         cfg.waterfall.db_max = float(self._db_max.value())
         cfg.waterfall.color_map = self._colormap.currentText()
+        cfg.waterfall.audio_bandwidth_hz = float(self._wf_audio_bw.value())
 
         cfg.logging.log_dir = self._log_dir.text().strip()
         cfg.logging.adif_file = self._adif_file.text().strip()

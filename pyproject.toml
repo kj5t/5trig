@@ -39,6 +39,7 @@ dev = [
 
 [project.scripts]
 5trig = "fivetr.main:main"
+5trig-ctl = "fivetr.ctl:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fivetr"]

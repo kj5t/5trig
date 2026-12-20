@@ -56,6 +56,14 @@ class AudioScopeSource:
         Fraction of overlap between successive windows (0.0–0.9).
     frame_rate:
         Target display frames per second.
+    display_bandwidth_hz:
+        Only emit magnitude bins covering 0..display_bandwidth_hz of the
+        (one-sided, real-FFT) audio spectrum. A mono audio capture only ever
+        contains the demodulated receive passband (a few kHz for SSB/CW),
+        not the full 0..sample_rate/2 Nyquist range — emitting the full
+        range wastes almost the entire display on empty spectrum above the
+        radio's IF filter, squeezing any real signal into a thin sliver
+        near the left edge.
     """
 
     def __init__(
@@ -66,6 +74,7 @@ class AudioScopeSource:
         fft_size: int = 4096,
         overlap: float = 0.5,
         frame_rate: float = 15.0,
+        display_bandwidth_hz: float = 3000.0,
     ) -> None:
         self.device = device
         self.pw_node = pw_node
@@ -73,6 +82,7 @@ class AudioScopeSource:
         self.fft_size = fft_size
         self.overlap = overlap
         self.frame_rate = frame_rate
+        self.display_bandwidth_hz = display_bandwidth_hz
 
         self._callbacks: list[ScopeCallback] = []
         self._pcm_callbacks: list[ScopeCallback] = []
@@ -291,6 +301,12 @@ class AudioScopeSource:
         with np.errstate(divide="ignore"):
             db = 20.0 * np.log10(magnitude + 1e-12)
         db = np.clip(db, -120.0, 0.0)
+
+        # rfft covers 0..sample_rate/2 one-sided; crop to the actual receive
+        # passband so the display isn't mostly empty above the IF filter.
+        bin_hz = self.sample_rate / self.fft_size
+        n_bins = max(1, min(len(db), int(self.display_bandwidth_hz / bin_hz) + 1))
+        db = db[:n_bins]
 
         for cb in self._callbacks:
             try:
