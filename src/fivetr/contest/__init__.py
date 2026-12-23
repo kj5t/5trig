@@ -1,0 +1,1 @@
+"""Contest helpers (CWops CWT)."""

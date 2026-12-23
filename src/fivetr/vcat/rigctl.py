@@ -75,6 +75,8 @@ _LONG_TO_SHORT = {
     "set_vfo": "V",
     "get_split_vfo": "s",
     "set_split_vfo": "S",
+    "get_split_freq": "i",
+    "set_split_freq": "I",
     "get_rit": "j",
     "get_xit": "z",
     "quit": "q",
@@ -82,7 +84,7 @@ _LONG_TO_SHORT = {
 
 
 # Routine polling commands; not worth a log line each time.
-_QUIET = {"f", "m", "t", "v", "s", "j", "z", "\\get_freq", "\\get_mode", "\\get_ptt",
+_QUIET = {"f", "m", "t", "v", "s", "i", "j", "z", "\\get_freq", "\\get_mode", "\\get_ptt",
           "\\get_vfo", "\\chk_vfo", "\\get_powerstat", "\\get_lock_mode"}
 
 
@@ -241,8 +243,26 @@ class RigctlHandler:
         if letter == "s":
             return "1\nVFOB\n" if s.split else "0\nVFOA\n"
         if letter == "S":
-            logger.warning("rigctl: split is not supported (S %s)", args)
-            return RPRT_ENIMPL
+            # "S <split> <tx vfo>": 5trig's split is always receive on A, transmit on B.
+            try:
+                on = int(args.split()[0]) != 0
+            except (ValueError, IndexError):
+                return RPRT_EINVAL
+            if self._link_down(f"S {args}"):
+                return RPRT_EIO
+            self._radio.set_split(on)
+            return RPRT_OK
+        if letter == "i":
+            return f"{s.vfo_b_hz}\n"
+        if letter == "I":
+            try:
+                hz = int(float(args.split()[-1]))
+            except (ValueError, IndexError):
+                return RPRT_EINVAL
+            if self._link_down(f"I {hz}"):
+                return RPRT_EIO
+            self._radio.set_freq(hz, vfo=VFO.B)
+            return RPRT_OK
 
         if letter == "j":
             return f"{s.rit_hz if s.rit_on else 0}\n"

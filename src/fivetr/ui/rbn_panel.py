@@ -39,7 +39,7 @@ class RbnPanel(QWidget):
 
     tune_to = Signal(float)   # Hz
 
-    _COLUMNS = ["Time", "Call", "Freq (MHz)", "Band", "Mode", "SNR", "WPM", "Type", "Spotter", "State"]
+    _COLUMNS = ["Time", "Call", "Freq (kHz)", "Band", "Mode", "SNR", "WPM", "Type", "Spotter", "State"]
     _FREQ_COL = 2
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -168,11 +168,9 @@ class RbnPanel(QWidget):
 
     def _on_row_double_clicked(self, index) -> None:
         item = self._table.item(index.row(), self._FREQ_COL)
-        if item:
-            try:
-                self.tune_to.emit(float(item.text()) * 1_000_000.0)
-            except ValueError:
-                pass
+        hz = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if hz:
+            self.tune_to.emit(float(hz))
 
     # ------------------------------------------------------------------
     # Table helpers
@@ -184,7 +182,7 @@ class RbnPanel(QWidget):
         cells = [
             f"{t[:2]}:{t[2:]}" if len(t) == 4 else t,
             spot.dx_call,
-            f"{spot.freq_mhz:.3f}",
+            f"{spot.freq_khz:.2f}",
             spot.band,
             spot.mode,
             str(spot.snr),
@@ -200,4 +198,6 @@ class RbnPanel(QWidget):
                 item.setForeground(Qt.GlobalColor.yellow)
             elif spot.mode in ("FT8", "FT4"):
                 item.setForeground(Qt.GlobalColor.cyan)
+            if col == self._FREQ_COL:
+                item.setData(Qt.ItemDataRole.UserRole, round(spot.freq_khz * 1000))
             self._table.setItem(at_row, col, item)

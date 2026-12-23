@@ -88,6 +88,14 @@ class LoggingConfig:
 
 
 @dataclass
+class ContestConfig:
+    """CWops CWT entry settings."""
+    my_name: str = ""
+    my_exchange: str = ""          # CWops number, or state/province/country if not a member
+    history_file: str = ""         # cwops.txt / CWOPS_nnnn.txt
+
+
+@dataclass
 class ClusterConfig:
     """DX cluster connection."""
     host: str = "dxc.nc7j.com"
@@ -195,6 +203,7 @@ class AppConfig:
     vcat: VCATConfig = field(default_factory=VCATConfig)
     waterfall: WaterfallConfig = field(default_factory=WaterfallConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
+    contest: ContestConfig = field(default_factory=ContestConfig)
     cluster: ClusterConfig = field(default_factory=ClusterConfig)
     pota: PotaConfig = field(default_factory=PotaConfig)
     rbn: RbnConfig = field(default_factory=RbnConfig)
@@ -259,6 +268,14 @@ def _dict_to_config(d: dict) -> AppConfig:
             lotw_user=lg.get("lotw_user", cfg.logging.lotw_user),
             qrz_user=lg.get("qrz_user", cfg.logging.qrz_user),
             clublog_callsign=lg.get("clublog_callsign", cfg.logging.clublog_callsign),
+        )
+
+    if "contest" in d:
+        ct = d["contest"]
+        cfg.contest = ContestConfig(
+            my_name=ct.get("my_name", cfg.contest.my_name),
+            my_exchange=ct.get("my_exchange", cfg.contest.my_exchange),
+            history_file=ct.get("history_file", cfg.contest.history_file),
         )
 
     if "cluster" in d:

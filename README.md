@@ -9,8 +9,18 @@ Primary target: Arch-based Linux (Manjaro, EndeavourOS, Arch). Also runs on macO
 
 ## Supported Radios
 
-| Radio | CAT Port | Scope Source |
-|---|---|---|
+| Radio | CAT Port |
+|---|---|
+| Yaesu FT-710 AESS | USB-B → `/dev/ttyUSB0` |
+| Yaesu FTdx-10 | USB-B → `/dev/ttyUSB0` |
+| Yaesu FTdx-101D / MP | USB-B → `/dev/ttyUSB0` |
+
+Note: 5trig has no waterfall or band scope. None of these radios send real-time
+spectrum data over the serial CAT port; that needs the separate SCU-LAN network
+interface, which 5trig does not support. The middle of the window shows the
+DX cluster, POTA and RBN spot lists instead.
+
+---|---|---|
 | Yaesu FT-710 AESS | USB-B → `/dev/ttyUSB0` | Audio FFT (USB audio) |
 | Yaesu FTdx-10 | USB-B → `/dev/ttyUSB0` | Audio FFT (USB audio) |
 | Yaesu FTdx-101D / MP | USB-B → `/dev/ttyUSB0` | Audio FFT (USB audio) |
@@ -26,11 +36,12 @@ receive passband.
 
 ## Features (MVP)
 
-- **Frequency control** — VFO A/B display & entry, click-to-tune, scroll wheel step, band quick-select
+- **Frequency control** — VFO A/B cards with direct entry, wheel-over-a-digit tuning (scroll on the kHz digit to move 1 kHz, on the tens digit to move 10 Hz, …), click-to-tune and a band strip
+- **Split operation** — one-click **SPLIT** (receive on VFO-A, transmit on VFO-B) with RX/TX badges and a red TX highlight on the transmitting VFO, **A=B** and **A⇄B**, and TX-offset shortcuts (−5 −1 +1 +2 +3 +5 +10 kHz from RX) for working a DX pileup. Works from a remote client too, and from WSJT-X / Hamlib (`S`, `I`, `i`)
 - **Mode control** — LSB/USB/CW/CW-R/AM/FM/RTTY/DATA/C4FM buttons
 - **Receive filter** — IF width (per-mode table), NAR and IF shift, local or over the remote link (FTdx-10; the row is hidden for radios that don't report it)
 - **RX audio routing** — on a remote client, the toolbar switches the shack's audio between the WSJT-X sink, the speakers (CW) and both, without restarting
-- **Waterfall** — Real-time spectrum via audio FFT of the receive passband
+- **Spot lists** — DX cluster, POTA and RBN spots in tabs in the middle of the window; click a spot to tune to it
 - **Virtual CAT server** — one TCP port (default `127.0.0.1:4535`) that speaks both the Hamlib **rigctld** protocol ("Hamlib NET rigctl" in WSJT-X, JS8Call, fldigi) and Kenwood TS-2000 → works with WSJT-X, JS8Call, fldigi, Log4OM
 - **Remote operation** — run WSJT-X on a laptop while the radio sits on another computer: CAT, receive audio and transmit audio travel through 5trig, no remote desktop needed (see [Remote operation](#remote-operation-wsjt-x-on-a-laptop-radio-in-the-shack))
 - **QSO log** — Quick-entry form, ADIF r/w, UDP broadcast to N1MM+/WSJT-X/Log4OM
@@ -83,6 +94,44 @@ python -m fivetr.main
 
 ---
 
+## Tuning dial
+
+The knob beside the VFO cards spins the selected VFO (A or B): drag around the rim, scroll, or use
+the arrow keys when it has focus (Shift = ×10). The step chips under it set Hz per click
+(10 Hz to 1 kHz).
+
+## CWT contest panel
+
+**Contest** in the toolbar (or `Ctrl+K`) switches to the CWT layout: the spot lists on the left and a large entry panel on the right. The mode row and the QSO Log dock step aside to give the log room. Open the **⋯** menu once and choose the history file:
+pick the CWops list (`cwops.txt` / `CWOPS_nnnn.txt`, the same file yfktest uses), then enter what
+you send in **I send**.
+
+- Type the call; name and number fill in from the history file. Typing over a field keeps your value.
+- **Space** moves to the next field, **Enter** logs, **Esc** wipes the entry.
+- Dupes (same call and band) are flagged while you type and score nothing.
+- Score is QSOs × different calls worked, shown live. **New session** starts the next CWT; a restart
+  within three hours continues the last one.
+- QSOs also go into the normal ADIF log (with `CONTEST_ID`, `SRX_STRING`, `STX_STRING`), and
+  **Export Cabrillo…** (in the ⋯ menu) writes the session log.
+
+## Small screens
+
+The window can be shrunk to 820×500. Below about 1100 px wide the dial loses its step chips, below 1000 px
+the meters hide, and on short windows the CW tray and the QSO Log dock fold away (View > QSO Log
+brings it back). Anything that still doesn't fit scrolls instead of being cut off.
+
+## Split and VFO shortcuts
+
+| Action | Button | Shortcut |
+|---|---|---|
+| Split on/off | **SPLIT** | `Ctrl+S` |
+| Copy A → B | **A=B** | `Ctrl+E` |
+| Swap A ⇄ B | **A⇄B** | `Ctrl+J` |
+| TX up / down 1 kHz (split on) | — | `Ctrl+Up` / `Ctrl+Down` |
+
+Safety: if VFO-B is on a different band than VFO-A when you switch split on, 5trig copies A into B first so you never transmit on a stale band.
+Choosing a band or a cluster/POTA/RBN spot while split is on moves both VFOs to the new frequency; set the offset again afterwards.
+
 ## Configuration
 
 Settings are stored at `~/.config/5trig/config.toml` (XDG).
@@ -102,7 +151,7 @@ In WSJT-X Settings → Radio:
 - Network Server: `127.0.0.1:4535`
 - PTT method: **CAT**
 - Mode: **Data/Pkt**
-- Split Operation: **None** (5trig does not implement split; with "Rig" or "Fake It" WSJT-X's frequency changes will not reach the radio)
+- Split Operation: **Rig** or **Fake It** both work. 5trig's split is always receive on VFO-A / transmit on VFO-B
 
 Programs that only offer a Kenwood TS-2000 can use the same port: Rig **Kenwood TS-2000**, network `127.0.0.1:4535`.
 5trig tells the two dialects apart from the first command a client sends.
@@ -181,7 +230,7 @@ If the radio keys but shows no output power, check **REAR SELECT** first.
 4. Connect the radio, then switch **Share 📡** on.
    The status bar shows `📡 Sharing: <ip>:5040 + audio UDP:5041 + TX audio UDP:5043`.
    If it shows `⚠ no TX audio`, the sink name is wrong or missing.
-5. For the receive waterfall and audio stream, set the waterfall source to audio and give it the radio's USB capture device (Settings → Waterfall).
+5. For the receive audio stream, give 5trig the radio's USB capture device (Settings → Waterfall tab: audio device).
 
 ### 3. The laptop
 

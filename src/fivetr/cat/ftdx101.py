@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from .split import SplitMixin
 from .base import (
     CATCommand,
     CATRadio,
@@ -33,7 +34,7 @@ from .base import (
 logger = logging.getLogger(__name__)
 
 
-class FTdx101(CATRadio):
+class FTdx101(SplitMixin, CATRadio):
     """Yaesu FTdx-101D / FTdx-101MP."""
 
     MODEL_NAME = "FTdx-101"
@@ -91,6 +92,9 @@ class FTdx101(CATRadio):
             self.build_get_mode(),
             self._build_get_smeter(),
         ]
+
+    def build_slow_poll_commands(self) -> list[CATCommand]:
+        return [self.split_poll_command()]
 
     # -----------------------------------------------------------------------
     # FTdx-101 specific commands
@@ -184,5 +188,7 @@ class FTdx101(CATRadio):
                 self._on_mode_reply(raw)
             elif token.startswith("SM"):
                 self._on_smeter_reply(raw)
+            elif token.startswith("ST") and len(token) == 3:
+                self._on_split_reply(token)
             else:
                 logger.debug("Unhandled reply: %r", token)

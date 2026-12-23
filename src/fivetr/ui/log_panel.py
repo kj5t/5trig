@@ -79,6 +79,17 @@ class LogPanel(QWidget):
         if band != Band.UNKNOWN:
             self._band_edit.setText(f"{band.value}m")
 
+    def add_external(self, qso: QSORecord) -> None:
+        """A QSO logged elsewhere (the contest panel) that is already in the ADIF log."""
+        self._add_row(qso)
+
+    def remove_last(self) -> None:
+        """The contest panel undid its last QSO."""
+        if self._table.rowCount() > len(self._log.records):
+            self._populating = True
+            self._table.removeRow(self._table.rowCount() - 1)
+            self._populating = False
+
     # ------------------------------------------------------------------
     # UI builders
     # ------------------------------------------------------------------
@@ -141,7 +152,10 @@ class LogPanel(QWidget):
             QAbstractItemView.SelectionBehavior.SelectRows
         )
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked)
-        self._table.setSortingEnabled(True)
+        # No click-to-sort: with sorting on, Qt re-sorts after the first cell of a new row is
+        # set, so the other cells land in the wrong row and entries show up blank.  Row n is
+        # also record n, which edit and delete rely on.
+        self._table.setSortingEnabled(False)
         self._table.cellChanged.connect(self._on_cell_changed)
         return self._table
 

@@ -291,6 +291,16 @@ class RemoteRadio:
     def set_narrow(self, on: bool) -> None:
         self._send_nowait({"t": "set_narrow", "on": bool(on)})
 
+    def set_split(self, on: bool) -> None:
+        self.state.split = bool(on)     # optimistic; the shack's next state frame confirms
+        self._send_nowait({"t": "set_split", "on": bool(on)})
+
+    def copy_a_to_b(self) -> None:
+        self._send_nowait({"t": "copy_a_to_b"})
+
+    def swap_vfos(self) -> None:
+        self._send_nowait({"t": "swap_vfos"})
+
     def set_ptt(self, tx: bool) -> None:
         self.ptt_requested = tx
         self._send_nowait({"t": "set_ptt", "on": tx})

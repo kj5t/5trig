@@ -282,6 +282,18 @@ class CATRadio:
     def set_narrow(self, on: bool) -> None:
         """Switch the NAR filter on or off."""
 
+    # Split operation (receive on VFO-A, transmit on VFO-B) and VFO transfers.
+    # Radios that implement them mix in cat.split.SplitMixin; the defaults do nothing.
+
+    def set_split(self, on: bool) -> None:
+        """Switch split on or off."""
+
+    def copy_a_to_b(self) -> None:
+        """Copy VFO-A (frequency and mode) into VFO-B."""
+
+    def swap_vfos(self) -> None:
+        """Swap VFO-A and VFO-B."""
+
     def cw_key(self, down: bool) -> None:
         """Key down/up for CW via CAT TX command.
 

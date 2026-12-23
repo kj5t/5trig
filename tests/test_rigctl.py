@@ -120,7 +120,6 @@ class TestRigctlHandler:
 
     def test_unknown_command_is_enimpl(self, handler):
         assert handler.process("\\do_a_barrel_roll") == "RPRT -11\n"
-        assert handler.process("S 1 VFOB") == "RPRT -11\n"
 
     def test_blank_line_is_ignored(self, handler):
         assert handler.process("   ") == ""
