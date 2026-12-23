@@ -6,6 +6,7 @@ from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QWidget
 
 from ..cat.base import Mode
+from . import theme
 
 
 _DISPLAY_MODES: list[tuple[str, Mode]] = [
@@ -20,23 +21,23 @@ _DISPLAY_MODES: list[tuple[str, Mode]] = [
     ("C4FM", Mode.C4FM),
 ]
 
-_BUTTON_STYLE = """
-QPushButton {
-    background-color: #1E2530;
-    color: #AAAAAA;
-    border: 1px solid #333;
-    border-radius: 3px;
-    padding: 3px 8px;
+_BUTTON_STYLE = f"""
+QPushButton {{
+    background-color: {theme.PANEL_HI};
+    color: {theme.MUTED};
+    border: 1px solid {theme.BORDER};
+    border-radius: 5px;
+    padding: 4px 9px;
     font-size: 11px;
-}
-QPushButton:checked {
-    background-color: #0066AA;
+}}
+QPushButton:checked {{
+    background-color: #0B5A7A;
     color: #FFFFFF;
-    border: 1px solid #0088CC;
-}
-QPushButton:hover:!checked {
-    background-color: #2A3542;
-}
+    border: 1px solid {theme.ACCENT};
+}}
+QPushButton:hover:!checked {{
+    background-color: #26313D;
+}}
 """
 
 

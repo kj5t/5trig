@@ -22,6 +22,7 @@ import asyncio
 import contextlib
 import logging
 
+from .split import SplitMixin
 from .txmeters import TxMeterMixin
 from .base import (
     VFO,
@@ -36,7 +37,7 @@ from .filters import IF_SHIFT_MAX, IF_SHIFT_STEP
 logger = logging.getLogger(__name__)
 
 
-class FTdx10(TxMeterMixin, CATRadio):
+class FTdx10(SplitMixin, TxMeterMixin, CATRadio):
     """Yaesu FTdx-10."""
 
     MODEL_NAME = "FTdx-10"
@@ -87,7 +88,8 @@ class FTdx10(TxMeterMixin, CATRadio):
 
     def build_slow_poll_commands(self) -> list[CATCommand]:
         # SH0 = width index, IS0 = IF shift, NA0 = narrow on/off (all MAIN receiver)
-        return [CATCommand(raw=raw, priority=8) for raw in (b"SH0;", b"IS0;", b"NA0;")]
+        cmds = [CATCommand(raw=raw, priority=8) for raw in (b"SH0;", b"IS0;", b"NA0;")]
+        return [*cmds, self.split_poll_command()]
 
     # -----------------------------------------------------------------------
     # Receive filter
@@ -220,5 +222,7 @@ class FTdx10(TxMeterMixin, CATRadio):
                 self._on_filter_reply(token)
             elif token.startswith("RM"):
                 self._on_rm_reply(raw)
+            elif token.startswith("ST") and len(token) == 3:
+                self._on_split_reply(token)
             else:
                 logger.debug("Unhandled reply: %r", token)

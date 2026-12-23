@@ -319,6 +319,15 @@ class RemoteServer:
         elif t == "set_narrow":
             self._radio.set_narrow(bool(msg["on"]))
 
+        elif t == "set_split":
+            self._radio.set_split(bool(msg["on"]))
+
+        elif t == "copy_a_to_b":
+            self._radio.copy_a_to_b()
+
+        elif t == "swap_vfos":
+            self._radio.swap_vfos()
+
         elif t == "set_ptt":
             self._ptt_requested = bool(msg["on"])
             self._radio.set_ptt(self._ptt_requested)

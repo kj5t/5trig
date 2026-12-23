@@ -132,12 +132,9 @@ class PotaPanel(QWidget):
     def _on_row_double_clicked(self, index) -> None:
         row = index.row()
         freq_item = self._table.item(row, 4)
-        if freq_item:
-            try:
-                mhz = float(freq_item.text())
-                self.tune_to.emit(mhz * 1_000_000.0)
-            except ValueError:
-                pass
+        hz = freq_item.data(Qt.ItemDataRole.UserRole) if freq_item else None
+        if hz:
+            self.tune_to.emit(float(hz))
 
     # ------------------------------------------------------------------
     # Table helpers
@@ -163,4 +160,6 @@ class PotaPanel(QWidget):
                 item.setForeground(Qt.GlobalColor.yellow)
             elif spot.mode in ("FT8", "FT4"):
                 item.setForeground(Qt.GlobalColor.cyan)
+            if col == 4:
+                item.setData(Qt.ItemDataRole.UserRole, round(spot.freq_khz * 1000))
             self._table.setItem(at_row, col, item)

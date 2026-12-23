@@ -1,7 +1,7 @@
 """
 Main application window.
 
-Wires together: CAT radio, virtual CAT server, waterfall, QSO log, DX cluster.
+Wires together: CAT radio, virtual CAT server, QSO log and the DX cluster / POTA / RBN spot lists.
 Uses qasync to bridge asyncio with the Qt event loop.
 """
 
@@ -9,22 +9,28 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QAction, QColor, QPalette
+from PySide6.QtGui import QAction, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QDockWidget,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStatusBar,
+    QTabWidget,
     QToolBar,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -46,16 +52,17 @@ from ..remote.audio import ROUTE_BOTH, ROUTE_SINK, ROUTE_SPEAKERS, AudioUDPClien
 from ..remote.client import RemoteRadio
 from ..remote.server import RemoteServer
 from ..remote.txaudio import TxAudioSender, TxGate
-from ..spectrum.range import audio_display_range
 from ..spectrum.scope_audio import AudioScopeSource
 from ..vcat.server import VCATServer
 
+from . import theme
+from .band_panel import BandPanel
 from .cluster_panel import ClusterPanel
 from .cw_keyboard import CWKeyboard
 from .filter_panel import FilterPanel
-from .freq_display import FreqDisplay
 from .keyer_widget import KeyerWidget
 from .macro_widget import MacroWidget
+from .contest_panel import ContestPanel
 from .log_panel import LogPanel
 from .meter_widget import MeterWidget
 from .tx_meter_panel import TxMeterPanel
@@ -63,7 +70,7 @@ from .mode_buttons import ModePanel
 from .pota_panel import PotaPanel
 from .rbn_panel import RbnPanel
 from .settings_dialog import SettingsDialog
-from .waterfall_widget import WaterfallWidget
+from .vfo_panel import VfoPanel, b_needs_sync
 from ..cat.base import Meters, Mode, VFO
 from ..keyer.keyer import CWKeyer
 
@@ -94,43 +101,6 @@ _RADIO_CLASSES: dict[str, type[CATRadio]] = {
     "FTdx-10": FTdx10,
     "FTdx-101": FTdx101,
 }
-
-_DARK_STYLE = """
-QMainWindow, QWidget {
-    background-color: #0D1117;
-    color: #C9D1D9;
-}
-QMenuBar { background-color: #161B22; }
-QMenuBar::item:selected { background-color: #21262D; }
-QMenu { background-color: #161B22; border: 1px solid #30363D; }
-QMenu::item:selected { background-color: #21262D; }
-QToolBar { background-color: #161B22; border-bottom: 1px solid #30363D; }
-QDockWidget { background-color: #161B22; }
-QDockWidget::title { background-color: #21262D; padding: 4px; }
-QStatusBar { background-color: #161B22; }
-QLineEdit, QComboBox, QSpinBox {
-    background-color: #21262D;
-    border: 1px solid #30363D;
-    border-radius: 3px;
-    padding: 2px 4px;
-    color: #C9D1D9;
-}
-QGroupBox { border: 1px solid #30363D; margin-top: 8px; }
-QGroupBox::title { subcontrol-origin: margin; padding: 0 4px; }
-QTableWidget { background-color: #0D1117; gridline-color: #21262D; }
-QTableWidget::item:selected { background-color: #0D419D; }
-QHeaderView::section { background-color: #21262D; border: 1px solid #30363D; padding: 3px; }
-QPushButton {
-    background-color: #21262D;
-    border: 1px solid #30363D;
-    border-radius: 3px;
-    padding: 4px 10px;
-    color: #C9D1D9;
-}
-QPushButton:hover { background-color: #2D333B; }
-QPushButton:pressed { background-color: #161B22; }
-"""
-
 
 def _generate_cw_events(text: str, wpm: int) -> list[tuple[bool, float]]:
     """Generate (key_down, duration_ms) events for CW macro sidetone simulation.
@@ -172,13 +142,13 @@ class MainWindow(QMainWindow):
     _pota_spot_received = Signal(object)     # PotaSpot
     _rbn_spot_received = Signal(object)      # RbnSpot
     _connection_changed = Signal(bool)       # connected?
-    _scope_data = Signal(object)             # np.ndarray — crosses audio→main thread
     _key_state = Signal(bool)                # key down/up — crosses WinKeyer thread→main thread
 
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("5trig — Yaesu Control")
-        self.setMinimumSize(1200, 700)
+        self.setMinimumSize(820, 500)
+        self._short = False        # window is short: CW tray folded away
 
         self._config = load_config()
         self._radio: CATRadio | RemoteRadio | None = None
@@ -261,10 +231,7 @@ class MainWindow(QMainWindow):
 
         self._connect_btn = QPushButton("⚡ Connect")
         self._connect_btn.setCheckable(True)
-        self._connect_btn.setStyleSheet(
-            "QPushButton:checked { background-color: #006600; color: white; font-weight: bold; }"
-            "QPushButton { padding: 4px 12px; }"
-        )
+        self._connect_btn.setObjectName("connectBtn")
         self._connect_btn.toggled.connect(self._on_connect_toggle)
         tb.addWidget(self._connect_btn)
 
@@ -273,14 +240,9 @@ class MainWindow(QMainWindow):
         self._ptt_btn = QPushButton("🔴 PTT")
         self._ptt_btn.setCheckable(True)
         self._ptt_btn.setEnabled(False)
-        self._ptt_btn.setStyleSheet(
-            "QPushButton:checked { background-color: #CC0000; color: white; font-weight: bold; }"
-            "QPushButton { padding: 4px 12px; }"
-        )
+        self._ptt_btn.setObjectName("pttBtn")
         self._ptt_btn.toggled.connect(self._on_ptt_toggle)
         tb.addWidget(self._ptt_btn)
-
-        tb.addSeparator()
 
         tb.addSeparator()
 
@@ -291,25 +253,9 @@ class MainWindow(QMainWindow):
         self._share_btn.setToolTip(
             "Share this radio over the network so a remote 5trig client can connect"
         )
-        self._share_btn.setStyleSheet(
-            "QPushButton:checked { background-color: #005580; color: white; font-weight: bold; }"
-            "QPushButton { padding: 4px 12px; }"
-        )
+        self._share_btn.setObjectName("shareBtn")
         self._share_btn.toggled.connect(self._on_share_toggle)
         tb.addWidget(self._share_btn)
-
-        tb.addSeparator()
-
-        # Band quick-select buttons
-        for band_mhz, label in [
-            (1.840, "160"), (3.573, "80"), (7.074, "40"),
-            (14.074, "20"), (21.074, "15"), (28.074, "10"),
-        ]:
-            btn = QPushButton(f"{label}m")
-            btn.setMaximumWidth(48)
-            hz = int(band_mhz * 1_000_000)
-            btn.clicked.connect(lambda _, f=hz: self._tune_to(f))
-            tb.addWidget(btn)
 
         tb.addSeparator()
 
@@ -325,114 +271,189 @@ class MainWindow(QMainWindow):
         self._audio_route.activated.connect(self._on_audio_route)
         tb.addWidget(self._audio_route)
 
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        tb.addWidget(spacer)
+        self._contest_btn = QPushButton("🏆 Contest")
+        self._contest_btn.setCheckable(True)
+        self._contest_btn.setToolTip("CWT contest layout: big entry panel beside the spots   (Ctrl+K)")
+        self._contest_btn.toggled.connect(lambda on: self._contest_act.setChecked(on))
+        tb.addWidget(self._contest_btn)
+
     def _build_central_widget(self) -> None:
+        # The content scrolls rather than forcing the window taller or wider than the screen.
         central = QWidget()
-        self.setCentralWidget(central)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(central)
+        self.setCentralWidget(scroll)
         v_layout = QVBoxLayout(central)
-        v_layout.setContentsMargins(4, 4, 4, 4)
-        v_layout.setSpacing(4)
+        v_layout.setContentsMargins(8, 8, 8, 8)
+        v_layout.setSpacing(8)
 
-        # VFO row
-        vfo_row = QHBoxLayout()
+        # Top band: both VFOs with the split controls, meters on the right
+        top = QHBoxLayout()
+        top.setSpacing(8)
 
-        # VFO A display
-        self._vfo_a = FreqDisplay()
-        self._vfo_a.set_vfo_label("VFO A")
-        self._vfo_a.freq_entered.connect(self._on_freq_entered_a)
+        self._vfo_panel = VfoPanel()
+        self._vfo_panel.freq_entered.connect(self._on_freq_entered)
+        self._vfo_panel.split_toggled.connect(self._on_split_toggled)
+        self._vfo_panel.copy_requested.connect(self._on_copy_a_to_b)
+        self._vfo_panel.swap_requested.connect(self._on_swap_vfos)
+        self._vfo_panel.tx_freq_requested.connect(self._on_tx_freq_requested)
+        self._vfo_panel.dial_tuned.connect(self._on_dial_tuned)
+        # Spinning the dial fires faster than CAT can follow: remember the target and send
+        # only the latest value every few tens of milliseconds.
+        self._dial_target: dict[VFO, int] = {}
+        self._dial_last: dict[VFO, tuple[int, float]] = {}
+        self._dial_timer = QTimer(self)
+        self._dial_timer.setSingleShot(True)
+        self._dial_timer.setInterval(40)
+        self._dial_timer.timeout.connect(self._flush_dial)
+        top.addWidget(self._vfo_panel, 1)
 
-        # VFO B display
-        self._vfo_b = FreqDisplay()
-        self._vfo_b.set_vfo_label("VFO B")
-        self._vfo_b.freq_entered.connect(self._on_freq_entered_b)
+        meters = QFrame()
+        self._meters_card = meters
+        meters.setObjectName("card")
+        meters.setFixedWidth(340)
+        m_layout = QVBoxLayout(meters)
+        m_layout.setContentsMargins(10, 8, 10, 8)
+        m_layout.setSpacing(6)
+        self._smeter = MeterWidget(Meters.SMETER)
+        m_layout.addWidget(self._smeter)
+        # TX power / SWR / ALC (peak-held SWR with high-SWR banner)
+        self._tx_meters = TxMeterPanel()
+        m_layout.addWidget(self._tx_meters)
+        top.addWidget(meters)
+        v_layout.addLayout(top)
 
-        # Swap button
-        swap_btn = QPushButton("⇄")
-        swap_btn.setToolTip("Swap VFOs")
-        swap_btn.setMaximumWidth(30)
-        swap_btn.clicked.connect(self._on_swap_vfos)
-
-        vfo_row.addWidget(self._vfo_a, 3)
-        vfo_row.addWidget(swap_btn)
-        vfo_row.addWidget(self._vfo_b, 3)
-        v_layout.addLayout(vfo_row)
-
-        # Mode panel
+        # Control strip: mode, band and receive filter
+        controls = QFrame()
+        controls.setObjectName("card")
+        c_layout = QVBoxLayout(controls)
+        c_layout.setContentsMargins(10, 6, 10, 6)
+        c_layout.setSpacing(4)
         self._mode_panel = ModePanel()
         self._mode_panel.mode_selected.connect(self._on_mode_selected)
-        v_layout.addWidget(self._mode_panel)
-
+        c_layout.addWidget(self._mode_panel)
+        self._band_panel = BandPanel()
+        self._band_panel.band_selected.connect(self._tune_to)
+        c_layout.addWidget(self._band_panel)
         # Receive filter (hidden unless the radio reports it)
         self._filter_panel = FilterPanel()
         self._filter_panel.width_selected.connect(self._on_filter_width)
         self._filter_panel.narrow_toggled.connect(self._on_filter_narrow)
         self._filter_panel.shift_changed.connect(self._on_filter_shift)
-        v_layout.addWidget(self._filter_panel)
+        c_layout.addWidget(self._filter_panel)
+        v_layout.addWidget(controls)
 
-        # S-meter
-        self._smeter = MeterWidget(Meters.SMETER)
-        v_layout.addWidget(self._smeter)
+        # Spots: DX cluster, POTA and RBN lists fill the middle; click a spot to tune to it
+        self._cluster_panel = ClusterPanel()
+        self._cluster_panel.tune_to.connect(self._tune_to)
+        self._pota_panel = PotaPanel()
+        self._pota_panel.tune_to.connect(self._tune_to)
+        self._rbn_panel = RbnPanel()
+        self._rbn_panel.tune_to.connect(self._tune_to)
+        self._spot_tabs = QTabWidget()
+        self._spot_tabs.addTab(self._cluster_panel, "DX Cluster")
+        self._spot_tabs.addTab(self._pota_panel, "POTA Spots")
+        self._spot_tabs.addTab(self._rbn_panel, "RBN Spots")
+        # Spots on the left; in contest mode the CWT entry panel joins them on the right
+        self._contest_panel = ContestPanel(
+            self._adif_log or self._get_adif_log(), self._config.contest,
+            self._config.callsign, self._udp_logger,
+        )
+        self._contest_panel.config_changed.connect(lambda: save_config(self._config))
+        self._contest_panel.hide()
+        self._main_split = QSplitter(Qt.Orientation.Horizontal)
+        self._main_split.setChildrenCollapsible(False)
+        self._main_split.addWidget(self._spot_tabs)
+        self._main_split.addWidget(self._contest_panel)
+        self._main_split.setStretchFactor(0, 3)
+        self._main_split.setStretchFactor(1, 2)
+        v_layout.addWidget(self._main_split, 1)
 
-        # TX power / SWR / ALC (peak-held SWR with high-SWR banner)
-        self._tx_meters = TxMeterPanel()
-        v_layout.addWidget(self._tx_meters)
+        # CW tray: keyer, macros and keyboard, collapsible to give the spot lists room
+        self._cw_toggle = QToolButton()
+        self._cw_toggle.setObjectName("trayToggle")
+        self._cw_toggle.setCheckable(True)
+        self._cw_toggle.setChecked(True)
+        self._cw_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self._cw_toggle.toggled.connect(self._on_cw_tray_toggled)
+        v_layout.addWidget(self._cw_toggle, 0, Qt.AlignmentFlag.AlignLeft)
 
-        # CW Keyer bar
+        self._cw_tray = QWidget()
+        t_layout = QVBoxLayout(self._cw_tray)
+        t_layout.setContentsMargins(0, 0, 0, 0)
+        t_layout.setSpacing(4)
         self._keyer_widget = KeyerWidget()
         self._keyer_widget.settings_changed.connect(self._on_keyer_settings_changed)
         self._keyer_widget.apply_config(self._config.keyer)
-        v_layout.addWidget(self._keyer_widget)
-
-        # CW macro buttons (F1–F8)
+        t_layout.addWidget(self._keyer_widget)
         self._macro_widget = MacroWidget()
         self._macro_widget.macro_triggered.connect(self._on_macro_triggered)
         self._macro_widget.stop_triggered.connect(self._on_macro_stop)
         self._macro_widget.apply_macros(self._config.cw_macros, self._config.callsign)
-        v_layout.addWidget(self._macro_widget)
-
-        # CW keyboard (type-ahead)
+        t_layout.addWidget(self._macro_widget)
         self._cw_keyboard = CWKeyboard()
         self._cw_keyboard.char_sent.connect(self._on_cw_char)
         self._cw_keyboard.stop_requested.connect(self._on_macro_stop)
-        v_layout.addWidget(self._cw_keyboard)
+        t_layout.addWidget(self._cw_keyboard)
+        v_layout.addWidget(self._cw_tray)
+        self._on_cw_tray_toggled(True)
 
-        # Waterfall
-        self._waterfall = WaterfallWidget(rows=512, cols=1024)
-        self._waterfall.freq_clicked.connect(self._tune_to)
-        v_layout.addWidget(self._waterfall, 1)
+    def _set_contest_mode(self, on: bool) -> None:
+        """Contest layout: CWT entry beside the spots, the plain log dock out of the way."""
+        if self._contest_btn.isChecked() != on:
+            self._contest_btn.setChecked(on)
+        self._contest_panel.setVisible(on)
+        self._log_dock.setVisible(not on and not self._short)
+        self._mode_panel.setVisible(not on)       # CWT is CW; the height goes to the log instead
+        self._apply_responsive()
+        if on:
+            total = max(self._main_split.width(), 1)
+            self._main_split.setSizes([int(total * 0.55), int(total * 0.45)])
+            self._contest_panel.focus_call()
+
+    # Window sizes under which the layout gives up the extras, so that nothing is clipped.
+    NARROW_W, SHORT_H = 1100, 800
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._apply_responsive()
+
+    def _apply_responsive(self) -> None:
+        w, h = self.width(), self.height()
+        contest = self._contest_panel.isVisible()
+        self._vfo_panel.set_compact(w < self.NARROW_W or h < (860 if contest else 760))
+        self._meters_card.setVisible(w >= 1000)
+        self._meters_card.setFixedWidth(340 if w >= 1300 else 250)
+        short = h < self.SHORT_H
+        if short != self._short:
+            self._short = short
+            self._cw_toggle.setChecked(not short)    # fold the CW tray away on short windows
+            if not self._contest_panel.isVisible():
+                self._log_dock.setVisible(not short)  # View > QSO Log brings it back
+
+    def _on_cw_tray_toggled(self, shown: bool) -> None:
+        self._cw_tray.setVisible(shown)
+        self._cw_toggle.setText("▾ CW keyer && macros" if shown else "▸ CW keyer && macros")
 
     def _build_dock_panels(self) -> None:
         # QSO Log dock
         log_dock = QDockWidget("QSO Log", self)
         log_dock.setAllowedAreas(Qt.DockWidgetArea.BottomDockWidgetArea)
+        self._log_dock = log_dock
         self._log_panel = LogPanel(self._adif_log or self._get_adif_log(), self._udp_logger)
+        self._contest_panel.qso_logged.connect(self._log_panel.add_external)
+        self._contest_panel.qso_removed.connect(self._log_panel.remove_last)
+        self._log_panel.setMinimumHeight(110)     # explicit, so the dock never forces the window taller
         log_dock.setWidget(self._log_panel)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, log_dock)
 
-        # DX Cluster dock
-        cluster_dock = QDockWidget("DX Cluster", self)
-        cluster_dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea)
-        self._cluster_panel = ClusterPanel()
-        self._cluster_panel.tune_to.connect(self._tune_to)
-        cluster_dock.setWidget(self._cluster_panel)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, cluster_dock)
-
-        # POTA Spots dock — tabbed with DX Cluster to save screen space
-        pota_dock = QDockWidget("POTA Spots", self)
-        pota_dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea)
-        self._pota_panel = PotaPanel()
-        self._pota_panel.tune_to.connect(self._tune_to)
-        pota_dock.setWidget(self._pota_panel)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, pota_dock)
-        self.tabifyDockWidget(cluster_dock, pota_dock)
-
-        # RBN Spots dock — tabbed alongside the other spot feeds
-        rbn_dock = QDockWidget("RBN Spots", self)
-        rbn_dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea)
-        self._rbn_panel = RbnPanel()
-        self._rbn_panel.tune_to.connect(self._tune_to)
-        rbn_dock.setWidget(self._rbn_panel)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, rbn_dock)
-        self.tabifyDockWidget(pota_dock, rbn_dock)
+        # The log is a short strip under the spot lists.
+        self.resizeDocks([log_dock], [170], Qt.Orientation.Vertical)
 
     def _build_status_bar(self) -> None:
         sb: QStatusBar = self.statusBar()
@@ -473,9 +494,20 @@ class MainWindow(QMainWindow):
             lambda: self._connect_btn.setChecked(not self._connect_btn.isChecked())
         )
         radio_menu.addAction(connect_act)
+        radio_menu.addSeparator()
+        for text, key, slot in (
+            ("&Split on/off", "Ctrl+S", lambda: self._on_split_toggled(not self._split_on())),
+            ("Copy VFO &A to B", "Ctrl+E", self._on_copy_a_to_b),
+            ("S&wap VFO A and B", "Ctrl+J", self._on_swap_vfos),
+            ("TX &up 1 kHz", "Ctrl+Up", lambda: self._nudge_tx(1000)),
+            ("TX &down 1 kHz", "Ctrl+Down", lambda: self._nudge_tx(-1000)),
+        ):
+            act = QAction(text, self)
+            act.setShortcut(QKeySequence(key))
+            act.triggered.connect(lambda _=False, f=slot: f())
+            radio_menu.addAction(act)
 
         # CW Macros — F1–F8 shortcuts
-        from PySide6.QtGui import QKeySequence
         macro_menu = mb.addMenu("&Macros")
         for i in range(8):
             act = QAction(f"&F{i + 1} Macro", self)
@@ -490,7 +522,12 @@ class MainWindow(QMainWindow):
 
         # View
         view_menu = mb.addMenu("&View")
-        # Dock toggles added later
+        self._contest_act = QAction("&Contest mode (CWT)", self)
+        self._contest_act.setCheckable(True)
+        self._contest_act.setShortcut("Ctrl+K")
+        self._contest_act.toggled.connect(self._set_contest_mode)
+        view_menu.addAction(self._contest_act)
+        view_menu.addAction(self._log_dock.toggleViewAction())
 
         # Help
         help_menu = mb.addMenu("&Help")
@@ -508,9 +545,6 @@ class MainWindow(QMainWindow):
         self._pota_spot_received.connect(self._pota_panel.add_spot)
         self._rbn_spot_received.connect(self._rbn_panel.add_spot)
         self._connection_changed.connect(self._on_connection_changed)
-        # Audio thread → main thread: QueuedConnection happens automatically
-        # because _waterfall lives on the main thread.
-        self._scope_data.connect(self._waterfall.push_line)
         self._key_state.connect(self._on_key_state_ui)
 
     # ------------------------------------------------------------------
@@ -592,8 +626,6 @@ class MainWindow(QMainWindow):
                     msg = self._audio_udp_client.output_error
                     self._status_remote.setText(f"🛰 Remote: {host}:{port}  ⚠ no RX audio")
                     self.statusBar().showMessage(f"⚠ {msg}", 30000)
-                # Run local FFT on decoded audio for the waterfall
-                self._start_remote_audio_scope()
 
             self._start_tx_audio(host)
 
@@ -759,8 +791,6 @@ class MainWindow(QMainWindow):
             tx_audio_sink=rm_cfg.tx_audio_sink,
         )
         if self._audio_scope:
-            # Forward FFT frames for the remote waterfall
-            self._audio_scope.add_callback(self._remote_server.on_scope_data)
             # Forward raw PCM for Opus/UDP audio streaming
             if audio_port is not None:
                 self._audio_scope.add_pcm_callback(self._remote_server.on_pcm)
@@ -789,10 +819,6 @@ class MainWindow(QMainWindow):
             self._status_remote.setText(f"📡 Share failed: port {rm_cfg.server_port} in use")
             # Undo only what this attempt did; never clear a different, live server.
             if self._audio_scope:
-                try:
-                    self._audio_scope.remove_callback(server.on_scope_data)
-                except ValueError:
-                    pass
                 self._audio_scope.remove_pcm_callback(server.on_pcm)
             try:
                 await server.stop()
@@ -805,10 +831,6 @@ class MainWindow(QMainWindow):
     async def _stop_remote_server(self) -> None:
         if self._remote_server:
             if self._audio_scope:
-                try:
-                    self._audio_scope.remove_callback(self._remote_server.on_scope_data)
-                except ValueError:
-                    pass
                 self._audio_scope.remove_pcm_callback(self._remote_server.on_pcm)
             await self._remote_server.stop()
             self._remote_server = None
@@ -827,7 +849,6 @@ class MainWindow(QMainWindow):
             fft_size=wf_cfg.fft_size,
             display_bandwidth_hz=wf_cfg.audio_bandwidth_hz,
         )
-        self._audio_scope.add_callback(self._on_audio_fft)
         # Run in thread to avoid blocking Qt event loop
         import threading
         t = threading.Thread(target=self._audio_scope.start, daemon=True)
@@ -856,25 +877,6 @@ class MainWindow(QMainWindow):
         if self._tx_audio_sender.error:
             self.statusBar().showMessage(f"⚠ {self._tx_audio_sender.error}", 30000)
             self._tx_audio_sender = None
-
-    def _start_remote_audio_scope(self) -> None:
-        """Create an FFT processor fed by decoded remote audio for the waterfall."""
-        wf_cfg = self._config.waterfall
-        self._audio_scope = AudioScopeSource(
-            sample_rate=wf_cfg.sample_rate,
-            fft_size=wf_cfg.fft_size,
-            display_bandwidth_hz=wf_cfg.audio_bandwidth_hz,
-        )
-        self._audio_scope.add_callback(self._on_audio_fft)
-        self._audio_udp_client.add_pcm_callback(self._audio_scope._process_samples)
-
-    def _on_audio_fft(self, db_array) -> None:
-        """Called from audio thread — must NOT touch Qt directly.
-
-        Emit a signal instead; Qt routes it to the main thread via
-        QueuedConnection before push_line() runs.
-        """
-        self._scope_data.emit(db_array.copy())   # .copy() avoids race on buffer reuse
 
     # ------------------------------------------------------------------
     # CW Keyer
@@ -1001,17 +1003,6 @@ class MainWindow(QMainWindow):
             # Forward state to any connected remote clients
             if self._remote_server:
                 await self._remote_server.on_state_changed(payload)
-        elif event == RadioEvent.SCOPE_DATA:
-            # Scope frames forwarded from a remote 5trig server over the
-            # control channel. Only feed the local waterfall from these when
-            # UDP audio streaming isn't set up — when it is, the waterfall is
-            # already fed locally from decoded PCM (see
-            # _start_remote_audio_scope) and using both would interleave two
-            # streams of frames in the same buffer.
-            if self._audio_udp_client is None:
-                self._scope_data.emit(payload)
-            if self._remote_server:
-                self._remote_server.on_scope_data(payload)
         elif isinstance(self._radio, RemoteRadio):
             # Client mode: the link to the shack can drop (WiFi switch, sleep) and
             # RemoteRadio reopens it by itself.  Say so, so a dead link is never silent.
@@ -1027,20 +1018,14 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def _on_state_changed(self, state: RadioState) -> None:
-        self._vfo_a.set_freq(state.vfo_a_hz)
-        self._vfo_b.set_freq(state.vfo_b_hz)
+        self._vfo_panel.update_state(state)
         self._mode_panel.set_mode(state.mode)
         self._filter_panel.update_state(state)
         smeter = state.meter_values.get(Meters.SMETER, 0.0)
         self._smeter.set_value(smeter)
         self._tx_meters.update_state(state)
         self._log_panel.update_radio_state(state)
-
-        wf_cfg = self._config.waterfall
-        start_hz, end_hz = audio_display_range(
-            state.vfo_a_hz, state.mode, wf_cfg.audio_bandwidth_hz
-        )
-        self._waterfall.set_range(start_hz, end_hz)
+        self._contest_panel.update_radio_state(state)
 
     @Slot(bool)
     def _on_connection_changed(self, connected: bool) -> None:
@@ -1217,13 +1202,9 @@ class MainWindow(QMainWindow):
     # VFO / Mode / PTT
     # ------------------------------------------------------------------
 
-    def _on_freq_entered_a(self, hz: int) -> None:
+    def _on_freq_entered(self, vfo: VFO, hz: int) -> None:
         if self._radio:
-            self._radio.set_freq(hz, VFO.A)
-
-    def _on_freq_entered_b(self, hz: int) -> None:
-        if self._radio:
-            self._radio.set_freq(hz, VFO.B)
+            self._radio.set_freq(hz, vfo)
 
     def _on_mode_selected(self, mode: Mode) -> None:
         if self._radio:
@@ -1273,19 +1254,74 @@ class MainWindow(QMainWindow):
         if self._radio:
             self._radio.set_ptt(checked)
 
+    # --- Split / VFO transfer -------------------------------------------------
+
+    def _split_on(self) -> bool:
+        return bool(self._radio and self._radio.state.split)
+
+    def _on_split_toggled(self, on: bool) -> None:
+        """Split on: transmit on VFO-B, receive on VFO-A.  Off: simplex."""
+        if not self._radio:
+            return
+        st = self._radio.state
+        if on and b_needs_sync(st.vfo_a_hz, st.vfo_b_hz):
+            # B was left on another band; don't transmit there.
+            self._radio.set_freq(st.vfo_a_hz, VFO.B)
+        self._radio.set_split(on)
+
+    def _on_copy_a_to_b(self) -> None:
+        if self._radio:
+            self._radio.copy_a_to_b()
+
     def _on_swap_vfos(self) -> None:
         if self._radio:
-            self._radio.enqueue(
-                __import__("fivetr.cat.base", fromlist=["CATCommand"]).CATCommand(
-                    raw=b"SV;", reply_len=0
-                )
-            )
+            self._radio.swap_vfos()
+
+    def _on_tx_freq_requested(self, hz: float) -> None:
+        """Set the transmit frequency (VFO-B) and make sure split is on."""
+        if not self._radio:
+            return
+        self._radio.set_freq(int(hz), VFO.B)
+        if not self._radio.state.split:
+            self._radio.set_split(True)
+
+    def _on_dial_tuned(self, vfo: VFO, delta_hz: int) -> None:
+        if not self._radio:
+            return
+        st = self._radio.state
+        last_hz, last_at = self._dial_last.get(vfo, (0, 0.0))
+        if time.monotonic() - last_at < 0.6 and last_hz > 0:
+            base = last_hz               # radio hasn't reported our last step yet
+        else:
+            base = st.vfo_a_hz if vfo == VFO.A else st.vfo_b_hz
+        if base <= 0:
+            return
+        target = max(100_000, min(75_000_000, base + delta_hz))
+        self._dial_last[vfo] = (target, time.monotonic())
+        self._dial_target[vfo] = target
+        self._vfo_panel.show_pending(vfo, target)
+        if not self._dial_timer.isActive():
+            self._dial_timer.start()
+
+    def _flush_dial(self) -> None:
+        targets, self._dial_target = self._dial_target, {}
+        if not self._radio:
+            return
+        for vfo, hz in targets.items():
+            self._radio.set_freq(hz, vfo)
+
+    def _nudge_tx(self, delta_hz: int) -> None:
+        if self._radio and self._radio.state.split:
+            self._on_tx_freq_requested(self._radio.state.vfo_b_hz + delta_hz)
 
     def _tune_to(self, hz: float) -> None:
-        """Tune VFO-A to hz (from waterfall click or cluster spot)."""
-        if self._radio:
-            self._radio.set_freq(int(hz), VFO.A)
-        self._vfo_a.set_freq(int(hz))
+        """Jump VFO-A to a band or spot.  With split on, TX follows so we never
+        transmit on the previous station's frequency (re-apply an offset afterwards)."""
+        if not self._radio:
+            return
+        self._radio.set_freq(int(hz), VFO.A)
+        if self._radio.state.split:
+            self._radio.set_freq(int(hz), VFO.B)
 
     # ------------------------------------------------------------------
     # Settings
@@ -1303,6 +1339,7 @@ class MainWindow(QMainWindow):
             if self._pota_settings() != old_pota:
                 asyncio.ensure_future(self._restart_pota())
             save_config(self._config)
+            self._contest_panel.set_callsign(self._config.callsign)
             self._status_call.setText(
                 f"📻 {self._config.callsign or '(no callsign)'}"
             )
@@ -1332,7 +1369,7 @@ class MainWindow(QMainWindow):
             )
 
     def _apply_dark_theme(self) -> None:
-        QApplication.instance().setStyleSheet(_DARK_STYLE)  # type: ignore[union-attr]
+        QApplication.instance().setStyleSheet(theme.STYLESHEET)  # type: ignore[union-attr]
 
     def _on_about(self) -> None:
         QMessageBox.about(

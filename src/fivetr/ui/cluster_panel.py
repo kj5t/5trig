@@ -133,12 +133,9 @@ class ClusterPanel(QWidget):
     def _on_row_double_clicked(self, index) -> None:
         row = index.row()
         freq_item = self._table.item(row, 2)
-        if freq_item:
-            try:
-                mhz = float(freq_item.text())
-                self.tune_to.emit(mhz * 1_000_000.0)
-            except ValueError:
-                pass
+        hz = freq_item.data(Qt.ItemDataRole.UserRole) if freq_item else None
+        if hz:
+            self.tune_to.emit(float(hz))
 
     # ------------------------------------------------------------------
     # Table helpers
@@ -162,4 +159,6 @@ class ClusterPanel(QWidget):
                 item.setForeground(Qt.GlobalColor.cyan)
             elif spot.mode == "CW":
                 item.setForeground(Qt.GlobalColor.yellow)
+            if col == 2:
+                item.setData(Qt.ItemDataRole.UserRole, round(spot.freq_khz * 1000))
             self._table.setItem(at_row, col, item)

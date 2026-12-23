@@ -84,7 +84,7 @@ class TestFTdx10Commands:
 
     def test_slow_poll_asks_for_all_three(self):
         raws = [c.raw for c in FTdx10().build_slow_poll_commands()]
-        assert raws == [b"SH0;", b"IS0;", b"NA0;"]
+        assert raws[:3] == [b"SH0;", b"IS0;", b"NA0;"]       # filter settings, then split (ST;)
 
 
 class TestFTdx10Replies:
