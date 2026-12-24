@@ -121,10 +121,15 @@ class ADIFLog:
         return {r.call.upper() for r in self._records}
 
     def export_adif(self, dest: Path) -> None:
-        with dest.open("w", encoding="utf-8") as f:
-            f.write(self.HEADER)
-            for rec in self._records:
-                f.write(self._record_to_adif(rec))
+        self.write_adif(dest, self._records)
+
+    @classmethod
+    def write_adif(cls, dest: Path | str, records: list[QSORecord]) -> None:
+        """Write *records* (any subset of the log) as a standalone ADIF file."""
+        with Path(dest).open("w", encoding="utf-8") as f:
+            f.write(cls.HEADER)
+            for rec in records:
+                f.write(cls._record_to_adif(rec))
 
     # ------------------------------------------------------------------
     # File I/O

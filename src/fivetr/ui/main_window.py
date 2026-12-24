@@ -64,6 +64,7 @@ from .keyer_widget import KeyerWidget
 from .macro_widget import MacroWidget
 from .contest_panel import ContestPanel
 from .log_panel import LogPanel
+from .power_control import PowerControl
 from .meter_widget import MeterWidget
 from .tx_meter_panel import TxMeterPanel
 from .mode_buttons import ModePanel
@@ -325,6 +326,9 @@ class MainWindow(QMainWindow):
         # TX power / SWR / ALC (peak-held SWR with high-SWR banner)
         self._tx_meters = TxMeterPanel()
         m_layout.addWidget(self._tx_meters)
+        self._power_ctl = PowerControl()
+        self._power_ctl.power_requested.connect(self._on_power_requested)
+        m_layout.addWidget(self._power_ctl)
         top.addWidget(meters)
         v_layout.addLayout(top)
 
@@ -1024,6 +1028,8 @@ class MainWindow(QMainWindow):
         smeter = state.meter_values.get(Meters.SMETER, 0.0)
         self._smeter.set_value(smeter)
         self._tx_meters.update_state(state)
+        self._power_ctl.set_max(getattr(self._radio, "POWER_MAX_W", 100))
+        self._power_ctl.update_state(state)
         self._log_panel.update_radio_state(state)
         self._contest_panel.update_radio_state(state)
 
@@ -1034,6 +1040,13 @@ class MainWindow(QMainWindow):
                 model = self._radio.state.model
                 host = self._config.remote.server_host
                 self._status_radio.setText(f"🟢 {model} @ {host}")
+                if not self._radio.supports("split") or not self._radio.supports("power"):
+                    # Stays up: an old shack ignores these commands without any error.
+                    self._status_radio.setText(
+                        self._status_radio.text()
+                        + "  ⚠ shack's 5trig is out of date: split, A=B/swap and power won't work until it is updated"
+                    )
+                    self._power_ctl.setToolTip("Needs the shack's 5trig to be updated")
             else:
                 model = self._config.radio.model
                 port = self._config.radio.port
@@ -1259,31 +1272,62 @@ class MainWindow(QMainWindow):
     def _split_on(self) -> bool:
         return bool(self._radio and self._radio.state.split)
 
+    def _shack_supports(self, cap: str, what: str) -> bool:
+        """False (with a message) if we are a remote client and the shack's 5trig is too old
+        to act on *what*.  Such a server drops the command without any error, so without this
+        the button would flick on and straight back off."""
+        radio = self._radio
+        if isinstance(radio, RemoteRadio) and not radio.supports(cap):
+            self.statusBar().showMessage(
+                f"⚠ The shack's 5trig is too old for {what}. Update it there (same version as this one).",
+                15000,
+            )
+            self._vfo_panel.update_state(radio.state)
+            return False
+        return True
+
+    def _request_split(self, on: bool) -> None:
+        """Ask for split and check that the radio really followed; the button shows the
+        radio's state, never our request."""
+        self._radio.set_split(on)
+        QTimer.singleShot(2500, lambda: self._verify_split(on))
+
+    def _verify_split(self, wanted: bool) -> None:
+        if self._radio and self._radio.state.split != wanted:
+            self.statusBar().showMessage(
+                f"⚠ Split did not turn {'on' if wanted else 'off'}: the radio did not confirm it", 15000
+            )
+            self._vfo_panel.update_state(self._radio.state)
+
     def _on_split_toggled(self, on: bool) -> None:
         """Split on: transmit on VFO-B, receive on VFO-A.  Off: simplex."""
-        if not self._radio:
+        if not self._radio or not self._shack_supports("split", "split"):
             return
         st = self._radio.state
         if on and b_needs_sync(st.vfo_a_hz, st.vfo_b_hz):
             # B was left on another band; don't transmit there.
             self._radio.set_freq(st.vfo_a_hz, VFO.B)
-        self._radio.set_split(on)
+        self._request_split(on)
 
     def _on_copy_a_to_b(self) -> None:
-        if self._radio:
+        if self._radio and self._shack_supports("split", "A=B"):
             self._radio.copy_a_to_b()
 
     def _on_swap_vfos(self) -> None:
-        if self._radio:
+        if self._radio and self._shack_supports("split", "A⇄B"):
             self._radio.swap_vfos()
+
+    def _on_power_requested(self, watts: int) -> None:
+        if self._radio and self._shack_supports("power", "power control"):
+            self._radio.set_power(watts)
 
     def _on_tx_freq_requested(self, hz: float) -> None:
         """Set the transmit frequency (VFO-B) and make sure split is on."""
-        if not self._radio:
+        if not self._radio or not self._shack_supports("split", "split"):
             return
         self._radio.set_freq(int(hz), VFO.B)
         if not self._radio.state.split:
-            self._radio.set_split(True)
+            self._request_split(True)
 
     def _on_dial_tuned(self, vfo: VFO, delta_hz: int) -> None:
         if not self._radio:

@@ -94,6 +94,20 @@ python -m fivetr.main
 
 ---
 
+## TX power
+
+The **TX power** control under the meters sets the radio's RF power (5 W up to the radio's maximum):
+drag the slider (it applies when you let go) or use the ±5 / ±10 W buttons. The scroll wheel is
+ignored on purpose. It works through the remote link too.
+
+## Remote: keep both ends on the same version
+
+Split, A=B, A⇄B and power need the shack's 5trig to be as new as the client. An older shack drops
+those commands without any error, so a client now checks what the shack announced when it connected and
+says "the shack's 5trig is too old" in the status bar instead of lighting the button. Split changes are also
+checked against the radio's answer: if it doesn't confirm within a couple of seconds you get a warning and
+the button goes back to the radio's real state.
+
 ## Tuning dial
 
 The knob beside the VFO cards spins the selected VFO (A or B): drag around the rim, scroll, or use
@@ -112,7 +126,7 @@ you send in **I send**.
 - Score is QSOs × different calls worked, shown live. **New session** starts the next CWT; a restart
   within three hours continues the last one.
 - QSOs also go into the normal ADIF log (with `CONTEST_ID`, `SRX_STRING`, `STX_STRING`), and
-  **Export Cabrillo…** (in the ⋯ menu) writes the session log.
+  **Export ADIF…** and **Export Cabrillo…** (in the ⋯ menu) write just this session's QSOs.
 
 ## Small screens
 

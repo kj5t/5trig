@@ -132,6 +132,7 @@ class RadioState:
     filter_width_idx: int | None = None   # index into the radio's width table (0 = default)
     if_shift_hz: int | None = None        # IF shift, -1200..+1200 Hz
     narrow: bool | None = None            # NAR on/off
+    tx_power_w: int | None = None         # RF power setting in watts; None = not reported
     connected: bool = False
     model: str = "Unknown"
 
@@ -293,6 +294,11 @@ class CATRadio:
 
     def swap_vfos(self) -> None:
         """Swap VFO-A and VFO-B."""
+
+    POWER_MAX_W = 100
+
+    def set_power(self, watts: int) -> None:
+        """Set the RF power (watts).  Radios with cat.power.PowerMixin implement it."""
 
     def cw_key(self, down: bool) -> None:
         """Key down/up for CW via CAT TX command.

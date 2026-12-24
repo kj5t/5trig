@@ -211,3 +211,18 @@ def test_vfo_panel_dial_uses_step_and_target(qapp):
     panel._dial_vfo, panel._dial_step = VFO.B, 1000
     panel._dial.stepped.emit(-1)
     assert got[-1] == (VFO.B, -1000)
+
+
+def test_adif_export_is_only_this_session(cpanel, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+    from fivetr.logging.adif import ADIFLog, QSORecord
+
+    cpanel.log.add(QSORecord(call="W4LOO", qso_date="20260615", time_on="180418"))   # ordinary QSO
+    type_call(cpanel, "K3WW"); cpanel._log_qso()
+    type_call(cpanel, "VE3NNT"); cpanel._log_qso()
+    dest = tmp_path / "out.adi"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(dest), "")))
+    cpanel._export_adif()
+    back = ADIFLog(dest).records
+    assert [r.call for r in back] == ["K3WW", "VE3NNT"]
+    assert back[0].extra["STX_STRING"] == "STEVE 3T37" and back[0].name == "CHAS"

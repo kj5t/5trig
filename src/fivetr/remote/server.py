@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .audio import AudioUDPServer
-from .protocol import PROTOCOL_VERSION, configure_keepalive, encode_array, recv_msg, send_msg
+from .protocol import PROTOCOL_VERSION, SERVER_CAPS, configure_keepalive, encode_array, recv_msg, send_msg
 from .txaudio import TxAudioReceiver, TxGate
 
 if TYPE_CHECKING:
@@ -239,6 +239,7 @@ class RemoteServer:
             "model": self._radio.state.model,
             "ver": PROTOCOL_VERSION,
             "heartbeat": True,      # we answer {"t":"ping"} with {"t":"pong"}
+            "caps": SERVER_CAPS,
         }
         if self._audio_server:
             hello["audio_udp_port"] = self._audio_server.port
@@ -321,6 +322,9 @@ class RemoteServer:
 
         elif t == "set_split":
             self._radio.set_split(bool(msg["on"]))
+
+        elif t == "set_power":
+            self._radio.set_power(int(msg["watts"]))
 
         elif t == "copy_a_to_b":
             self._radio.copy_a_to_b()
@@ -445,6 +449,7 @@ class RemoteServer:
             "active_vfo": state.active_vfo.value,
             "mode": state.mode.value,
             "split": state.split,
+            "power_w": state.tx_power_w,
             "rit_on": state.rit_on,
             "rit_hz": state.rit_hz,
             "xit_on": state.xit_on,

@@ -20,6 +20,11 @@ import numpy as np
 
 _HEADER = struct.Struct(">I")   # 4-byte big-endian uint32
 PROTOCOL_VERSION = 1
+
+# Features a server announces in its hello.  A client talking to a server that sends no
+# ``caps`` at all (an older 5trig) must assume none of them work: such a server ignores the
+# messages without any error.
+SERVER_CAPS = ["split", "power"]
 MAX_FRAME = 4 * 1024 * 1024    # 4 MB safety cap
 
 # TCP keepalive: probe an idle link after KEEPALIVE_IDLE s, every KEEPALIVE_INTERVAL s,

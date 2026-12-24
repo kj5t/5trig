@@ -74,6 +74,7 @@ class RemoteRadio:
         self.tx_audio_udp_port: int | None = None
         self.ptt_requested = False        # last PTT state we asked the shack for
         self.has_winkeyer: bool = False
+        self.server_caps: set[str] = set()      # features the shack announced in its hello
         self._key_callback: Callable[[bool], None] | None = None
         self._paddle_udp_port: int | None = None
         self._paddle_sock: socket.socket | None = None
@@ -157,6 +158,7 @@ class RemoteRadio:
                 self.tx_audio_udp_port = hello.get("tx_audio_udp_port")
                 self.has_winkeyer = hello.get("winkeyer", False)
                 self._heartbeat = bool(hello.get("heartbeat"))
+                self.server_caps = set(hello.get("caps") or ())
                 self._paddle_udp_port = hello.get("paddle_udp_port")
                 if self._paddle_udp_port and self._paddle_sock is None:
                     self._paddle_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -295,6 +297,15 @@ class RemoteRadio:
         self.state.split = bool(on)     # optimistic; the shack's next state frame confirms
         self._send_nowait({"t": "set_split", "on": bool(on)})
 
+    def supports(self, cap: str) -> bool:
+        """Does the shack's 5trig understand *cap*?  Older servers send no caps and drop the
+        messages silently, so the UI must not pretend the command worked."""
+        return cap in self.server_caps
+
+    def set_power(self, watts: int) -> None:
+        self.state.tx_power_w = int(watts)      # optimistic; the shack's next frame confirms
+        self._send_nowait({"t": "set_power", "watts": int(watts)})
+
     def copy_a_to_b(self) -> None:
         self._send_nowait({"t": "copy_a_to_b"})
 
@@ -379,6 +390,8 @@ class RemoteRadio:
             self.state.vfo_b_hz = s.get("vfo_b", self.state.vfo_b_hz)
             self.state.mode = Mode.from_code(s.get("mode", self.state.mode.value))
             self.state.split = s.get("split", self.state.split)
+            if s.get("power_w") is not None:
+                self.state.tx_power_w = s["power_w"]
             self.state.rit_on = s.get("rit_on", self.state.rit_on)
             self.state.rit_hz = s.get("rit_hz", self.state.rit_hz)
             self.state.xit_on = s.get("xit_on", self.state.xit_on)

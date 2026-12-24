@@ -154,6 +154,7 @@ class ContestPanel(QWidget):
         menu = QMenu(menu_btn)
         menu.addAction("Choose history file…", self._choose_history)
         menu.addAction("New session", self._new_session)
+        menu.addAction("Export ADIF…", self._export_adif)
         menu.addAction("Export Cabrillo…", self._export_cabrillo)
         menu_btn.setMenu(menu)
         row.addWidget(menu_btn)
@@ -462,6 +463,19 @@ class ContestPanel(QWidget):
     # ------------------------------------------------------------------
     # Export
     # ------------------------------------------------------------------
+
+    def _export_adif(self) -> None:
+        if not self._records:
+            QMessageBox.information(self, "ADIF", "No CWT QSOs in this session yet.")
+            return
+        first = self._records[0]
+        name = f"{self._callsign or 'cwt'}-CWT-{first.qso_date}-{first.time_on[:4]}.adi"
+        dest, _ = QFileDialog.getSaveFileName(
+            self, "Export ADIF", str(Path.home() / name), "ADIF (*.adi *.adif)"
+        )
+        if dest:
+            ADIFLog.write_adif(dest, self._records)
+            self._set_status(f"exported {len(self._records)} QSOs", theme.ACCENT)
 
     def _export_cabrillo(self) -> None:
         if not self._qsos:
